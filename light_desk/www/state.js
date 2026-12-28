@@ -27,18 +27,18 @@ const defaults = (saved = {}) => Object.fromEntries(Object.entries(FIELDS).map((
 const TEMPORARY = ['blackout', 'active']; // not kept over a restart
 /* While aiming: one white beam, everything else dark. Blackout and brightness limits still apply.
    aim = [lamp, pan, tilt], or with u and v (-1 to 1) to show the same point of the area with every other lamp that has limits, a bit darker. */
-const aimFx = (fx, pos, aim, rig, frames, { blackout, limits }) => { const [i, pan, tilt, u, v] = aim; fx.forEach((f, j) => { const l = rig.fixtures[j], p = E.profileOf(rig, l), on = j === i || (u !== undefined && !!E.Aim.saved(l));
+const aimFx = (fx, pos, aim, rig, solver, { blackout, limits }) => { const [i, pan, tilt, u, v] = aim; fx.forEach((f, j) => { const l = rig.fixtures[j], p = E.profileOf(rig, l), on = j === i || (u !== undefined && !!l.box);
   f.strobe = f.blind = 0; f.dim = on && !blackout ? Math.min(j === i ? .7 : .3, limits[f.kind === 'spot' ? 'spot' : 'beam']) : 0; if (!on) return;
-  pos[j] = j === i ? { pan, tilt } : E.Aim.solve(frames[j].at(u, v), pos[j], p, 9, null, true);
+  pos[j] = j === i ? { pan, tilt } : solver.point(l, j, p, u, v);
   f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; f.prism = false; if (f.wheel >= 0) f.wheel = Math.max(0, p.colorwheel.findIndex(c => !c.color2 && c.color.toLowerCase() === '#ffffff')); }); };
 /* Sync check: all lamps flash white on every beat, brighter on the first of four. Blackout and brightness limits still apply. */
 const pulseFx = (fx, beat, rig, { blackout, limits }) => { const v = Math.exp(-7 * E.frac(beat)) * (E.mod(Math.floor(beat), 4) ? .55 : 1); fx.forEach((f, i) => { const p = E.profileOf(rig, rig.fixtures[i]); f.strobe = f.blind = 0; f.dim = blackout ? 0 : v * limits[f.kind === 'spot' ? 'spot' : 'beam']; f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; if (f.wheel >= 0) f.wheel = E.nearestColor(p, f.rgb); }); };
 /* Wheel check: lamps of one profile stand still in white light and switch between two far positions of a wheel, dark for as long as the profile says.
    test = [number of the profile, 0 color wheel or 1 gobo wheel] */
 const WHEEL_TEST = 1.5; // seconds between changes, longer if the lamp is dark for long
-const wheelFx = (fx, pos, t, test, rig, frames, { blackout, limits }) => { const p = rig.profiles[test[0]], all = p && (test[1] ? p.gobos : p.colorwheel), list = all && (test[1] ? all.filter((g, i) => all.findIndex(x => x.pattern === g.pattern) === i) : all), other = list ? list.length >> 1 : 0, every = Math.max(WHEEL_TEST, ((test[1] ? p?.goboDark : p?.colorDark) || 0) / 1000 + .7), second = E.mod(Math.floor(t / every), 2), since = E.mod(t, every) * 1000;
+const wheelFx = (fx, pos, t, test, rig, solver, { blackout, limits }) => { const p = rig.profiles[test[0]], all = p && (test[1] ? p.gobos : p.colorwheel), list = all && (test[1] ? all.filter((g, i) => all.findIndex(x => x.pattern === g.pattern) === i) : all), other = list ? list.length >> 1 : 0, every = Math.max(WHEEL_TEST, ((test[1] ? p?.goboDark : p?.colorDark) || 0) / 1000 + .7), second = E.mod(Math.floor(t / every), 2), since = E.mod(t, every) * 1000;
   fx.forEach((f, i) => { const on = p && list.length > 1 && E.profileOf(rig, rig.fixtures[i]) === p; f.strobe = f.blind = 0; f.dim = on && !blackout && since >= (test[1] ? p.goboDark : p.colorDark) ? Math.min(.8, limits[f.kind === 'spot' ? 'spot' : 'beam']) : 0; if (!on) return;
-    pos[i] = E.Aim.solve(frames[i].at(0, .5), pos[i], p, 9, null, true); const at = second ? other : 0, c = p.colorwheel[test[1] ? 0 : at]; f.gobo = test[1] ? list[at].pattern : 'open'; f.prism = false; if (c && f.wheel >= 0) { f.wheel = test[1] ? 0 : at; f.rgb = E.rgb(c.color); f.rgb2 = c.color2 ? E.rgb(c.color2) : null; } }); };
+    pos[i] = solver.point(rig.fixtures[i], i, p, 0, .5); const at = second ? other : 0, c = p.colorwheel[test[1] ? 0 : at]; f.gobo = test[1] ? list[at].pattern : 'open'; f.prism = false; if (c && f.wheel >= 0) { f.wheel = test[1] ? 0 : at; f.rgb = E.rgb(c.color); f.rgb2 = c.color2 ? E.rgb(c.color2) : null; } }); };
 /* A running automatic look as a preset. Size and speed of the look and of live effects become one value. */
 const lookToScene = (l, name, i) => { const fx = l.fx || {}, group = g => ({ ...fx[g], speed: fx[g]?.speed || l.tempo, dimmerSpeed: fx[g]?.dimmerSpeed || l.dimmerTempo || 1, size: (fx[g]?.size ?? 1) * l.size, spread: (fx[g]?.spread ?? 1) * l.size });
   return sanitizeScene({ ...l, name, size: 1, tempo: 1, brightness: Math.max(.6, l.brightness), fx: { spot: group('spot'), beam: group('beam'), colorSpeed: fx.colorSpeed || 1 } }, i); };
@@ -88,8 +88,8 @@ class Desk {
   }
   step(t, dt) { const d = this.doc, l = this.live(), rig = d.rig, scene = l.hold >= 0 ? l.hold : d.active, m = M.follow(this.music, t - (this.musicAt || 0));
     const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
-    if (l.pulse) pulseFx(fx, m.beat, rig, d); if (l.test) wheelFx(fx, pos, t, l.test, rig, this.solver.frames, d);
-    if (l.aim && rig.fixtures[l.aim[0]]) aimFx(fx, pos, l.aim, rig, this.solver.frames, d); this.fx = fx; return E.toDmx(fx, rig, pos); }
+    if (l.pulse) pulseFx(fx, m.beat, rig, d); if (l.test) wheelFx(fx, pos, t, l.test, rig, this.solver, d);
+    if (l.aim && rig.fixtures[l.aim[0]]) aimFx(fx, pos, l.aim, rig, this.solver, d); this.fx = fx; return E.toDmx(fx, rig, pos); }
 }
 const api = { FIELDS, TEMPORARY, defaults, Desk, sanitizeScene, cleanChoice, noOverrides, aimFx, pulseFx, wheelFx, lookToScene, profileFor };
 if (node) module.exports = api; else root.DeskState = api;

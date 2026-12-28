@@ -25,9 +25,11 @@ It needs a 64-bit system (Raspberry Pi 4 or 5 recommended).
 
 ## Room limits
 
-Under Setup, Limits, every lamp has an area with four corners, drawn as seen from above: the wall behind the lamps at the top, the audience at the bottom. Drag the corners, the light follows. The beam then stays inside. Beyond the dashed circle it points up.
+Under Setup, Limits, set pan min, pan max, tilt min and tilt max for each lamp. While you move a slider, the lamp goes to that limit. All movements then run between them. Copy the limits to all spots, all washes or all lamps and adjust single ones. "Show other fixtures" sends them to the same limit, "Run along the edge" shows the whole area.
 
-First tap corner 1. If the light does not go to the back left, the lamp hangs turned or mirrored: use "Turn 90°" or "Mirror" until it does. To save time, set one lamp, copy its area to the others, then pick each one and move its "Whole area" until the beams meet. "Show other fixtures" lights the same corner with all of them. "Movement area" under Effects narrows it live.
+Without limits a lamp uses a square on the floor below it. If a lamp moves the wrong way, use "Invert pan" or "Invert tilt" under Fixtures.
+
+"Movement area" under Effects narrows it live.
 
 ## Song parts
 
