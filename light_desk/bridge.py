@@ -555,10 +555,9 @@ async def main() -> None:
         await bridge.start()
     jobs = [asyncio.create_task(forever(j)) for j in (bridge.run_engine, bridge.broadcast)]
     await done.wait()
-    bridge.wanted.clear()  # this end is wanted, no error and no restart
-    await bridge.stop_engine()
-    for job in jobs:
+    for job in jobs:  # first, so nothing starts the engine again or reports its end as an error
         job.cancel()
+    await bridge.stop_engine()
     await bridge.leave()
     bridge.slow.shutdown()  # the last song is written
     await runner.cleanup()
