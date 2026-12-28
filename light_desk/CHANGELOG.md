@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Finds the chorus by what comes back in the sound, for songs without time-stamped lyrics. Helps most when verse and chorus are about equally loud. Works after the first full play.
+- Mood, energy, groove and acoustic come from reccobeats.com if it knows the song, with help from Deezer. So colors fit happy and sad songs, and a new song has its colors after a moment. Can be turned off with the option `online_mood`.
+
 ## 0.5.1
 
 - Song, Parts: "Forget this song" deletes everything known about a song, and it is learned again.

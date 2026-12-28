@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import mood
 import numpy as np
 from aiohttp import ClientSession, WSMsgType, web
 from aiosendspin.client.client import SendspinClient
@@ -32,7 +33,7 @@ from songs import CALM, PEAK, Library, Listener
 
 log = logging.getLogger("light_desk")
 DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
-VERSION = "0.5.1"  # as in config.yaml
+VERSION = "0.6.0"  # as in config.yaml
 SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
 WWW = Path(__file__).parent / "www"
 FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
@@ -114,6 +115,7 @@ class Bridge:
         self.ear = Listener(Library(DATA / "songs", write_safely))
         self.online = self.opt.get("online_lyrics", True) is not False
         self.asking: asyncio.Task | None = None
+        self.moody = self.opt.get("online_mood", True) is not False
         self.told = -1  # version of the song picture the pages have
         self.pages: dict[str, Page] = {}
         self.count = 0
@@ -236,13 +238,24 @@ class Bridge:
         s = self.ear.song
         if self.asking:
             self.asking.cancel()
-        if s and s.lines is None and self.online:
-            self.asking = asyncio.get_running_loop().create_task(self.find_lyrics(s))
+        if s and ((s.lines is None and self.online) or (s.mood is None and self.moody)):
+            self.asking = asyncio.get_running_loop().create_task(self.look_online(s))
 
-    async def find_lyrics(self, s) -> None:
+    async def look_online(self, s) -> None:
         async with ClientSession() as session:
-            s.lines = await look_up(session, s.title, s.artist, s.duration, VERSION)
+            if s.mood is None and self.moody:
+                s.mood = await mood.look_up(session, s.title, s.artist, s.duration, VERSION)
+            if s.lines is None and self.online:
+                s.lines = await look_up(session, s.title, s.artist, s.duration, VERSION)
         self.ear.version += 1
+
+    def character(self, now: float) -> dict[str, float] | None:
+        """Measured, except for what the catalog knows better. With that a song need not be measured before it gets its colors."""
+        c, s = self.analyzer.character(now), self.ear.song
+        if not s or not s.mood:
+            return c
+        m = s.mood
+        return (c or {"hardness": round(min(1, max(0, 0.95 * m["energy"] - 0.3 * m["acousticness"] - 0.15)), 2), "dynamics": 0.4}) | m
 
     def ease(self) -> None:
         calm, peak = self.ear.library.limits
@@ -296,9 +309,9 @@ class Bridge:
                 self.locate(self.progress)
             t = now + self.offset
             part = self.part(now)
-            self.ear.tick(now, part["section"], self.analyzer.loudness)
+            self.ear.tick(now, part["section"], self.analyzer.sound)
             self.count_bars(now)
-            out |= self.analyzer.state(t, self.part(t)) | {"character": self.analyzer.character(now), "pos": self.ear.position(now)}
+            out |= self.analyzer.state(t, self.part(t)) | {"character": self.character(now), "mood": bool(self.ear.song and self.ear.song.mood), "pos": self.ear.position(now)}
         return out | self.song
 
     def part(self, t: float) -> dict:

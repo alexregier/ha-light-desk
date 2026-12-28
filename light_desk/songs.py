@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from lyrics import Line, stretches
+from repeats import find_chorus
 
 log = logging.getLogger("light_desk")
 CELL = 0.5  # seconds
@@ -24,6 +25,7 @@ KINDS = ("calm", "verse", "build", "drop", "bridge", "outro")
 LEVELS = ("calm", "verse", "drop")  # what loudness tells apart. A build leads to a peak, a bridge is the odd one out before the last
 CALM, PEAK = 6.75, 2.5  # dB below the loud parts of the song: more is calm, less is a peak
 KEEP_SONGS = 1000
+TONES = 40
 MIN_PART = 2.0  # seconds
 Part = tuple[float, str]
 
@@ -58,6 +60,8 @@ class Song:
         self.title, self.artist, self.duration = title, artist, duration
         self.cells = np.full((max(1, math.ceil(duration / CELL)), 3), np.nan, np.float32)
         self.count = np.zeros(len(self.cells), np.uint8)  # how often each cell was heard
+        self.tones = np.zeros((len(self.cells), TONES), np.float32)  # which notes sound, strongest is 1, all 0: not known
+        self.mood: dict[str, float] | None = None  # energy, valence, danceability, acousticness from a catalog, None: not asked yet
         self.plays = 0
         self.mine: list[Part] = []  # set by hand
         self.upto = 0.0  # up to here, the rest was not known yet
@@ -65,6 +69,7 @@ class Song:
         self.lines: list[Line] | None = None  # when which line is sung, None: not asked yet
         self.sung_for: list[Line] | None = None
         self.sung: tuple[list, list] | None = None
+        self.by_sound = False
         self.ones: list[float] = []  # some moments that are the first beat of a bar
         self.one_by_hand = False
 
@@ -75,8 +80,13 @@ class Song:
     def note(self, i: int, value: np.ndarray) -> None:
         if 0 <= i < len(self.cells):
             n = min(int(self.count[i]), 4)  # recent plays keep some weight
-            self.cells[i] = value if n == 0 else (self.cells[i] * n + value) / (n + 1)
+            self.cells[i] = value[:3] if n == 0 else (self.cells[i] * n + value[:3]) / (n + 1)
             self.count[i] = n + 1
+            tone = value[3:]
+            if len(tone) == TONES and tone.max() > 0:
+                tone = tone / tone.max()
+                self.tones[i] = (self.tones[i] * n + tone) / (n + 1) if self.tones[i].any() else tone
+                self.sung = None
 
     def gaps(self) -> np.ndarray:
         """dB below the loud parts per cell, all bands alike, like Analyzer.gap but with the whole song as the measure."""
@@ -89,13 +99,17 @@ class Song:
         return np.where(smooth.mean(1) < -50, 20, gap)
 
     def singing(self) -> tuple[list, list]:
-        """Chorus and all singing, worked out once per lyrics."""
+        """Chorus and the rest of the singing, from the lyrics. Without them from what comes back in the sound. Worked out once."""
         if self.sung_for is not self.lines or self.sung is None:
             self.sung_for, self.sung = self.lines, stretches(self.lines or [])
+            self.by_sound = False
+            if not self.sung[0] and self.tones.any(1).mean() > 0.8 and self.heard >= 0.8:
+                self.sung = find_chorus(self.tones, self.gaps(), CELL)
+                self.by_sound = bool(self.sung[0])
         return self.sung
 
     def signal(self) -> np.ndarray:
-        """gaps(), helped by the lyrics: a chorus counts as louder, other singing as less of a peak."""
+        """gaps(), helped by lyrics or repetition: a chorus counts as louder, other singing as less of a peak."""
         gap = self.gaps()
         chorus, sung = self.singing()
         if chorus:
@@ -175,7 +189,8 @@ class Song:
     # --- file ---
     def dump(self) -> dict:
         x = np.where(np.isnan(self.cells), 0, np.clip(np.nan_to_num(self.cells) + 100, 1, 120) * 2).round().astype(np.uint8)
-        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "mine": self.mine, "upto": self.upto, "parts": self.parts, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand,
+        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "mine": self.mine, "upto": self.upto, "parts": self.parts, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "mood": self.mood,
+                "tones": base64.b64encode(np.round(self.tones * 255).astype(np.uint8).tobytes()).decode() if self.tones.any() else "",
                 "cells": base64.b64encode(x.tobytes()).decode(), "count": base64.b64encode(self.count.tobytes()).decode()}  # fmt: skip
 
     @classmethod
@@ -190,6 +205,11 @@ class Song:
         s.parts = clean_parts([list(p) for p in d["parts"]], s.duration) if d["parts"] else []
         if isinstance(d.get("lines"), list):
             s.lines = [(float(t), int(n)) for t, n in d["lines"]]
+        tones = np.frombuffer(base64.b64decode(d.get("tones") or ""), np.uint8)
+        if len(tones) == s.tones.size:
+            s.tones = tones.reshape(s.tones.shape).astype(np.float32) / 255
+        if isinstance(d.get("mood"), dict):
+            s.mood = {str(k): float(v) for k, v in d["mood"].items()}
         s.ones, s.one_by_hand = [float(x) for x in d.get("ones") or []], bool(d.get("oneByHand"))
         return s
 
@@ -421,6 +441,8 @@ class Listener:
         if not s or p is None or not s.lines:
             return None
         chorus, sung = s.singing()
+        if s.by_sound:
+            return None
         if not chorus:
             return None
         zero, nth = t - p, sum(1 for a, b in chorus if b <= p)
@@ -481,5 +503,5 @@ class Listener:
         s = self.song
         if not s:
             return None
-        return {"title": s.title, "artist": s.artist, "duration": s.duration, "parts": self.track(), "complete": self.complete(), "mine": bool(s.mine), "plays": s.plays, "lyrics": bool(s.singing()[0]), "one": "hand" if s.one_by_hand else "heard" if s.ones else "",
+        return {"title": s.title, "artist": s.artist, "duration": s.duration, "parts": self.track(), "complete": self.complete(), "mine": bool(s.mine), "plays": s.plays, "lyrics": bool(s.singing()[0]) and not s.by_sound, "repeats": s.by_sound, "one": "hand" if s.one_by_hand else "heard" if s.ones else "",
                 "heard": round(s.heard, 2), "corrected": len(self.library.lessons), "version": self.version}  # fmt: skip

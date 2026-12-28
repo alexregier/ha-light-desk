@@ -1,7 +1,7 @@
 """A song plays twice through a real Sendspin server: found by ear first, known in advance the second time, then changed by hand and kept."""
 import pathlib;ROOT=pathlib.Path(__file__).resolve().parent.parent
 import asyncio,aiohttp,json,os,shutil,signal,subprocess,sys,time
-D=pathlib.Path('/tmp/test_learn');shutil.rmtree(D,ignore_errors=True);D.mkdir();(D/'options.json').write_text('{"sendspin_port":8943,"online_lyrics":false}')
+D=pathlib.Path('/tmp/test_learn');shutil.rmtree(D,ignore_errors=True);D.mkdir();(D/'options.json').write_text('{"sendspin_port":8943,"online_lyrics":false,"online_mood":false}')
 exec(open(ROOT/'tests/sim.py').read().split('async def main')[0])
 BPM=150;PARTS=[('calm',5),('build',7),('drop',8)];pcm,truth=song(BPM,PARTS,1);LEN=len(pcm)/SR;LEAD=3
 env={**os.environ,'LIGHT_DESK_PORT':'8843','LIGHT_DESK_MDNS':'0','LIGHT_DESK_DATA':str(D),'PYTHONDONTWRITEBYTECODE':'1'};log=open(D/'log','w')

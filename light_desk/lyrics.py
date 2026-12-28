@@ -50,11 +50,15 @@ def stretches(lines: list[Line]) -> tuple[list[tuple[float, float]], list[tuple[
     return (good if len(good) >= 2 else []), sung
 
 
+def names(title: str, artist: str) -> tuple[str, str]:
+    """Title without additions such as "Remastered 2011", and only the first artist."""
+    plain = re.sub(r"\s+[-–]\s+.*(remaster|version|edit|mix|live|mono|stereo).*$|\s*[(\[][^)\]]*(feat|ft\.|with|remaster|version|edit)[^)\]]*[)\]]", "", title, flags=re.I).strip()
+    return plain or title, re.split(r"\s*[/;]\s*|,\s+|\s+feat\.?\s+", artist)[0] or artist
+
+
 async def look_up(session, title: str, artist: str, duration: float, version: str) -> list[Line] | None:
     """None: could not ask, try again another time. Empty: there are none."""
-    plain = re.sub(r"\s+[-–]\s+.*(remaster|version|edit|mix|live|mono|stereo).*$|\s*[(\[][^)\]]*(feat|ft\.|with|remaster|version|edit)[^)\]]*[)\]]", "", title, flags=re.I).strip()
-    first = re.split(r"\s*[/;]\s*|,\s+|\s+feat\.?\s+", artist)[0]
-    for t, a in dict.fromkeys([(title, artist), (plain or title, first or artist)]):
+    for t, a in dict.fromkeys([(title, artist), names(title, artist)]):
         try:
             async with session.get(f"{API}?track_name={quote(t, safe='')}&artist_name={quote(a, safe='')}&duration={round(duration)}", headers={"User-Agent": f"ha-light-desk/{version} (https://github.com/alexregier/ha-light-desk)"}, timeout=10) as r:
                 if r.status == 404:

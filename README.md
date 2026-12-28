@@ -15,6 +15,8 @@ Setup and help: [light_desk/DOCS.md](light_desk/DOCS.md)
 - `light_desk/bridge.py`: joins Music Assistant, serves the page
 - `light_desk/analyzer.py`: finds tempo, beats and song parts while the music plays
 - `light_desk/songs.py`: remembers songs and learns from corrections
+- `light_desk/repeats.py`: finds the chorus by what comes back in the sound
+- `light_desk/mood.py`: mood and energy from a catalog
 - `light_desk/lyrics.py`: finds the chorus with time-stamped lyrics
 - `light_desk/server.js`: computes the light, shares its code with the page in `light_desk/www`
 - `tests`: run `node tests/engine.js`, `node tests/aim.js`, `python tests/edge.py`, `python tests/power.py` and `python tests/devices.py` (needs Playwright). The Python tests need `aiosendspin[server]`

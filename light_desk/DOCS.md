@@ -42,6 +42,7 @@ Under Song, Parts, you can pick a part, change what it is, move its start, join 
 
 ## Options
 
+- `online_mood`: asks reccobeats.com, and api.deezer.com if it is not found there, for mood and energy of a song. Only artist and title are sent. On by default.
 - `online_lyrics`: asks lrclib.net for time-stamped lyrics to find the chorus. Artist, title and length of the song are sent. Only times are kept, never the text. On by default.
 
 - `player_name`: name shown in Music Assistant.

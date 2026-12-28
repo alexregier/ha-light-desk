@@ -19,7 +19,7 @@ def play(lis,start=0.,end=None,lead=3.,jump=None,offset=1000.):
     while pos<(end or T)-.2:
         while pushed<t+lead and pushed-zero<T-.1:
             i=int(round((pushed-zero)*SR));a.push(x[i:i+4800],pushed);pushed+=.1
-        lis.tick(t,a.around(t)['section'],a.loudness);h=a.around(t);k=lis.parts_around(t,a.on_beat) or lis.by_lyrics(t,h);s=a.state(t,k);real=kind(pos)
+        lis.tick(t,a.around(t)['section'],a.sound);h=a.around(t);k=lis.parts_around(t,a.on_beat) or lis.by_lyrics(t,h);s=a.state(t,k);real=kind(pos)
         if min(abs(pos-b) for b,_ in truth)>1.5:n+=1;good+=same(s['section'],real,pos)
         if s['nextIn'] and s['nextIn']>20:early+=1
         if s['section']=='drop':sizes.add(s['size'])
@@ -65,6 +65,54 @@ async def ask():
         a=await lyrics.look_up(s,'Song (Remastered 2011)','Band/Guest',199.6,'1');b=await lyrics.look_up(s,'Unknown','Band',100,'1');c=await lyrics.look_up(s,'broken','Band',100,'1');lyrics.API='http://127.0.0.1:1/';d=await lyrics.look_up(s,'Song','Band',100,'1')
     await run.cleanup();ok('lyrics are asked for',a==ln and b==[] and c is None and d is None and seen[1][:3]==('Song','Band','200') and 'ha-light-desk' in seen[0][3],seen)
 asyncio.run(ask())
+import mood
+async def moods():
+    seen=[]
+    F={'energy':.81,'valence':.23,'danceability':.5,'acousticness':.02,'tempo':120}
+    async def search(r):
+        q=r.query['searchText'];seen.append(q)
+        if 'Limit' in q:return web.Response(status=429)
+        return web.json_response({'content':[{'id':'aaaaaaaa-1111','trackTitle':'Other','durationMs':200000,'artists':[{'name':'Band'}]},{'id':'bbbbbbbb-2222','trackTitle':'Söng','durationMs':201000,'artists':[{'name':'Band'}]}] if 'Song' in q else []})
+    async def track(r):return web.json_response({'content':[{'id':'cccccccc-3333'}] if r.query['ids']=='DEAB12345678' else []})
+    async def feat(r):return web.json_response({**F,'valence':.9} if r.match_info['i'].startswith('c') else F)
+    async def dz(r):return web.json_response({'data':[{'id':5,'title':'Rare','duration':180,'artist':{'name':'Band'}}] if 'Rare' in r.query['q'] else []})
+    async def dt(r):return web.json_response({'isrc':'DEAB12345678'})
+    app=web.Application();app.router.add_get('/v1/track/search',search);app.router.add_get('/v1/track',track);app.router.add_get('/v1/track/{i}/audio-features',feat);app.router.add_get('/search',dz);app.router.add_get('/track/{i}',dt);run=web.AppRunner(app);await run.setup();await web.TCPSite(run,'127.0.0.1',8978).start();mood.RECCO,mood.DEEZER='http://127.0.0.1:8978/v1','http://127.0.0.1:8978'
+    async with ClientSession() as s:
+        a=[await mood.look_up(s,t,'Band feat. Guest',d,'1') for t,d in (('Song (Remastered 2009)',200),('Song',90),('Rare',181),('Unknown',100),('Limit',100))]
+    await run.cleanup();ok('mood is asked for',a[0]=={'energy':.81,'valence':.23,'danceability':.5,'acousticness':.02} and a[1]=={} and a[2]['valence']==.9 and a[3]=={} and a[4] is None,(a,seen))
+asyncio.run(moods())
+# the chorus by its sound: it comes back, with its own chords
+def tune(bpm,plan,seed=1,diff=.0):
+    """parts with own chords. diff: how much louder the chorus is, in dB"""
+    r=np.random.default_rng(seed);bl=60/bpm;tot=sum(k for _,k in plan)*4*bl;t=np.arange(int(tot*SR))/SR;b=t/bl;q=(b%1)*bl;q8=((b*2)%1)*bl/2;n=r.standard_normal(len(t)).astype(np.float32);bt=np.floor(b).astype(int)
+    CH={'verse':[110,130.8,98,110],'drop':[174.6,130.8,196,146.8],'calm':[110,110,87.3,87.3],'bridge':[116.5,155.6,103.8,138.6]};out=np.zeros(len(t),np.float32);bar=0;truth=[]
+    mel=r.integers(0,8,64)
+    for name,k in plan:
+        m=(b>=bar*4)&(b<(bar+k)*4);truth.append((bar*4*bl,name));bb=b[m]-bar*4;f=np.array(CH[name])[np.floor(bb/4).astype(int)%4];tt=t[m];saw=lambda f:2*((f*tt)%1)-1
+        kick=np.sin(2*np.pi*55*q[m])*np.exp(-q[m]*14);sn=n[m]*np.exp(-q[m]*16)*(bt[m]%2);hat=n[m]*np.exp(-q8[m]*50)
+        voice=np.sin(2*np.pi*np.array([440,494,523,587,659,698,784,880])[mel[(np.floor(bb*1).astype(int)+(7 if name=='drop' else 0))%64]]*tt)
+        g=np.tanh(3*(saw(f)+saw(f*1.5)))
+        x=.1*np.sin(2*np.pi*f*2*tt)+.02*hat if name=='calm' else .4*kick+.2*sn+.08*hat+.22*g+.12*voice*r.uniform(.7,1.3)
+        if name=='drop':x=x*10**(diff/20)
+        out[m]=x;bar+=k
+    return (np.clip(out*.8,-1,1)+.003*n).astype(np.float32),truth
+def learn(y):
+    T=len(y)/SR;a=Analyzer();s=Song('T','A',T);done=0
+    for i in range(0,len(y)-4800,4800):
+        a.push(y[i:i+4800],100+i/SR)
+        while (done+1)*CELL<(a.end_time-100)-.2:
+            v=a.sound(100+done*CELL,100+(done+1)*CELL)
+            if v is not None:s.note(done,v)
+            done+=1
+    return s
+def score(s,truth):
+    same=lambda p,r:{'verse':'verse','build':r if r!='drop' else 'x','drop':'drop','bridge':'bridge' if r=='bridge' else 'calm' if r=='calm' else 'verse','outro':r if r!='drop' else 'x','calm':'calm'}[p]==r
+    ts=np.arange(1,s.duration-1,.5);return np.mean([same(kind_at(s.parts,t),[n for a,n in truth if a<=t][-1]) for t in ts])
+import repeats,songs
+P=[('calm',4),('verse',12),('drop',8),('verse',12),('drop',8),('bridge',8),('drop',12),('calm',4)];y,tr=tune(128,P,128,1);s2=learn(y);s2.judge((CALM,PEAK));w=score(s2,tr);g2=Song.load(json.loads(json.dumps(s2.dump())));g2.judge((CALM,PEAK));ok('chorus found by repetition',w>.8 and s2.by_sound,f'{w:.0%} {s2.singing()[0]}');ok('kept on disk with the notes',g2.parts==s2.parts and g2.by_sound,len(json.dumps(s2.dump())))
+s2.lines=ln;s2.singing();ok('lyrics go first',not s2.by_sound);y,_=tune(120,[('calm',8),('verse',16),('drop',16),('bridge',12),('calm',4)],3,1);ok('nothing comes back, nothing is claimed',not learn(y).singing()[0])
+import time;big=np.random.default_rng(0).random((2400,40)).astype(np.float32);t0=time.time();repeats.find_chorus(big,np.random.default_rng(1).random(2400)*3,.5);ok('fast enough for 20 minutes',time.time()-t0<3,round(time.time()-t0,2));ok('empty and even sound',repeats.find_chorus(np.zeros((400,40),np.float32),np.zeros(400),.5)==([],[]))
 # the one
 res=[]
 for bpm in (92,120,157):
@@ -115,5 +163,5 @@ for bpm in (80,97.3,120,140):
 ok('first beat right in both plays',all(x[2]==0 and x[3]<25 and x[4]>.8 for x in r),r)
 b=B();b.n=0;b.told2=False;flat,_=song(97.3,[('build',44)],5);flat=np.tile(flat[:int(4*60/97.3*SR)],40);one=through(b,flat,97.3,2,'L',tap=70);b.ear.finish();b.ear.library.put(b.ear.song);two=through(b,flat,97.3,2,'L');ok('a late tap holds the next time',one[1] and two[1] and two[0]==0,(one,two,b.ear.song.ones))
 b=B();b.n=0;b.told2=False;y1,_=song(120,[('build',14)],1);y2,_=song(100,[('build',14)],2);through(b,y1,120,0,'M');b.ear.finish();b.told2=False;through(b,y1,120,0,'M',follow=y2);ok('beat one stays out of the next song',b.analyzer.one!='told',b.analyzer.one)
-import os;ok('size of a song file',(os.path.getsize(next(D2.glob('*.song')))<9000),os.path.getsize(next(D2.glob('*.song'))))
+import os;ok('size of a song file',(os.path.getsize(next(D2.glob('*.song')))<15000),os.path.getsize(next(D2.glob('*.song'))))
 sys.exit(bool(fail))

@@ -361,12 +361,12 @@ class Analyzer:
         }
 
     # --- output ---
-    def loudness(self, a: float, b: float) -> np.ndarray | None:
-        """Mean loudness per band between two times, None if that audio is not here."""
+    def sound(self, a: float, b: float) -> np.ndarray | None:
+        """Mean loudness of the 3 bands and of the 40 note bands between two times, None if that audio is not here."""
         if self.t0 is None:
             return None
         i, j = (int((t - self.frame_time(0)) * RATE) for t in (a, b))
-        return self.db[i:j].mean(0) if 0 <= i < j <= len(self.db) else None
+        return np.concatenate([self.db[i:j].mean(0), self.tone[i:j].mean(0)]) if 0 <= i < j <= len(self.db) else None
 
     def on_beat(self, t: float, exact: bool = True) -> float:
         """The time of the beat closest to t. Not exact: the start of a bar if one is close."""

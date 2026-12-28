@@ -64,17 +64,18 @@ class Desk {
     if (this.heard.name !== name) { // a song heard before starts with its values, a new one listens first
       const o = this.memory.get(name); this.profile = null;
       this.recent = [...(this.recent || []).filter(x => x !== this.heard.theme), this.heard.theme].filter(Boolean).slice(-4); // themes of the last songs, to vary
-      this.heard = { name, avoid: this.recent, since: t, checks: o ? num(o.checks, 1, 3, 1) : 0, bpm: o?.bpm || (m.locked ? m.bpm : null), character: cleanChar(o?.character), theme: (o?.v === 2 && o.theme) || null, // older choices were too much alike
+      this.heard = { name, avoid: this.recent, mood: !!o?.mood, since: t, checks: o ? num(o.checks, 1, 3, 1) : 0, bpm: o?.bpm || (m.locked ? m.bpm : null), character: cleanChar(o?.character), theme: (o?.v === 2 && o.theme) || null, // older choices were too much alike
         listening: !o }; return;
     }
     const h = this.heard; if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
+    if (m.mood && !h.mood && t - h.since < 20) { h.mood = true; h.checks = Math.max(1, h.checks); h.character = m.character; h.theme = null; h.listening = false; this.profile = null; this.song(); this.remember(); return; } // the catalog knows this song: choose the colors once more, but not in the middle of it
     if (!m.character || t - h.since < [0, 30, 75, Infinity][h.checks]) return;
     h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; }
     this.song(); this.remember();
   }
   /* Everything about the current song, also what was set by hand */
   forget(t) { const n = this.heard.name; this.memory.delete(n); this.doc.songs = Object.fromEntries(Object.entries(this.doc.songs).filter(([k]) => k !== n)); this.heard = { name: n, avoid: this.recent, since: t - 1, checks: 0, bpm: this.music?.locked ? this.music.bpm : null, character: null, theme: null, listening: true }; this.profile = null; }
-  remember() { const { name, bpm, character, theme, checks } = this.heard; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 2, bpm, character, theme, checks }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
+  remember() { const { name, bpm, character, theme, checks, mood } = this.heard; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 2, bpm, character, theme, checks, mood: !!mood }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
   song() {
     const h = this.heard, variant = this.doc.songs[h.name]?.variant | 0;
     if (h.variant !== undefined && h.variant !== variant) { h.theme = null; this.profile = null; } // "another variant" may pick new colors
