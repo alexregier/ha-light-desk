@@ -47,3 +47,7 @@ jobs:
       - run: |
           docker buildx imagetools create -t "$IMAGE:$V" "$IMAGE:$V-amd64" "$IMAGE:$V-aarch64"
           docker buildx imagetools inspect "$IMAGE:$V"
+      - name: Home Assistant must be able to download it without a login
+        run: |
+          docker logout ghcr.io
+          docker manifest inspect "$IMAGE:$V" > /dev/null || { echo "::error::The package is private. Open its settings on GitHub and make it public."; exit 1; }
