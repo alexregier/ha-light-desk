@@ -36,6 +36,7 @@ class Analyzer:
         self.tone = np.zeros((0, 40), np.float32)  # loudness per note band
         self.changes: list[tuple[int, float]] = []  # per beat of this song: number, how much the harmony changed there
         self.one = ""  # how we know which beat is the first of a bar: '', 'heard', 'told'
+        self.one_at, self.one_by = 0.0, 0  # the count is right from this time on, before that it was off by this
         # Analysis runs ahead of playback, so older tempo values are still needed: (time, beat at that time, bpm)
         self.anchors: list[tuple[float, float, float]] = [(0.0, 0.0, 120.0)]
         self.locked = False
@@ -204,6 +205,7 @@ class Analyzer:
                 b = self.bpm
             else:
                 self.locked = False
+                self.changes, self.one = [], ""  # another tempo, the count starts again
         else:
             self.votes = 0
         idx = np.arange(n)
@@ -256,28 +258,30 @@ class Analyzer:
         rest = np.delete(mean, best)
         noise = x[num % 4 != best].std() / math.sqrt(len(x) / 4) + 1e-6
         if mean[best] - rest.max() > 3.5 * noise and mean[best] > 1.25 * rest.max():
-            self.shift(self.end_time, -best)
+            self.shift(self.end_time - 1.5, -best)  # not later, the next tempo anchor may lie up to a beat back
             self.one = "heard"
 
-    def shift(self, t: float, by: int) -> None:
+    def counted(self, t: float) -> bool:
+        return bool(self.one) and t >= self.one_at
+
+    def shift(self, t: float, by: int) -> int:
         """Counts the beats differently from t on, by at most two."""
         by = (by + 1) % 4 - 1
         if by:
             now = (t, self.beat_at(t) + by, self.anchor_at(t)[2])
             self.anchors = [a for a in self.anchors if a[0] < t] + [now] + [(a, b + by, v) for a, b, v in self.anchors if a > t]
-        self.changes = []
+        self.changes, self.one_at, self.one_by = [], t, by
+        return by
 
-    def tell_one(self, at: float, t: float) -> bool:
-        """The beat at this time is the first of a bar. Counts from t on."""
-        if not self.locked:
-            return False
-        self.shift(t, -(round(self.beat_at(at)) % 4))
+    def tell_one(self, at: float, t: float) -> int:
+        """The beat at this time is the first of a bar. Counts from t on. Returns by how many beats the count changed."""
+        by = self.shift(t, -(round(self.beat_at(at)) % 4))
         self.one = "told"
-        return True
+        return by
 
     def to_one(self, t: float) -> float:
         """Seconds from t to the closest first beat, negative if it is over."""
-        b = self.beat_at(t)
+        b = self.beat_at(t) + (self.one_by if t < self.one_at else 0)
         return (4 * round(b / 4) - b) * 60 / self.anchor_at(t)[2]
 
     # --- song parts ---
@@ -305,15 +309,15 @@ class Analyzer:
             new = "calm"
         elif g < 2 + peak or (name == "drop" and g < 3 + peak):
             # The first loud part is usually a verse. Only a step up from it, or time, makes a peak.
-            seen = [p for p in self.parts if p[1] == "build" and p[0] >= self.song_t - 0.1]
+            seen = [p for p in self.parts if p[1] == "verse" and p[0] >= self.song_t - 0.1]
             stepped = bool(seen) and level > self.verse + 1.5 and song_age > 15
-            new = "drop" if song_age > 40 or stepped or name == "drop" else "build"
+            new = "drop" if song_age > 40 or stepped or name == "drop" else "verse"
         else:
-            new = "build"
-        if new == "build" and song_age < 15:
+            new = "verse"
+        if new == "verse" and song_age < 15:
             self.verse = max(self.verse, level)  # a step this early is the band coming in, not a chorus
-        elif new == "build":
-            self.verse = level if name != "build" else self.verse + 0.15 * (level - self.verse) if level < self.verse + 1.5 else self.verse
+        elif new == "verse":
+            self.verse = level if name != "verse" else self.verse + 0.15 * (level - self.verse) if level < self.verse + 1.5 else self.verse
         # a change counts once it has held for about a second, so slopes are not mistaken for parts
         if new == name:
             self.want = ("", 0.0, 0)
@@ -371,7 +375,7 @@ class Analyzer:
         at, beat, bpm = self.anchor_at(t)
         b = self.beat_at(t)
         n = 4 * round(b / 4)
-        if exact or not self.one or abs(n - b) > 1.6:
+        if exact or not self.counted(t) or abs(n - b) > 1.6:
             n = round(b)
         return at + (n - beat) * 60 / bpm
 
@@ -394,6 +398,6 @@ class Analyzer:
         return {
             "beat": beat, "bpm": round(bpm, 2), "level": round(level, 3), "section": p["section"], "nth": p["nth"], "beatsIn": max(0.0, (t - p["start"]) * bpm / 60),
             "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"],
-            "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one,
+            "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one if self.counted(t) else "",
             "ahead": round(max(0.0, self.end_time - t), 2),
         }

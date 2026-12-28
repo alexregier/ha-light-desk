@@ -7,10 +7,10 @@ let saved = {}; try { saved = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch
 const desk = new Desk(saved), pages = new Set(), out = (to, msg) => { if (to.length) process.stdout.write(JSON.stringify({ to, msg }) + '\n'); };
 let dirty = false; const save = () => { if (!dirty) return; dirty = false; try { const f = fs.openSync(FILE + '.new', 'w'); fs.writeSync(f, JSON.stringify(desk.toSave())); fs.fsyncSync(f); fs.closeSync(f); fs.renameSync(FILE + '.new', FILE); } catch (e) { dirty = true; log('Could not save settings: ' + e.message); } };
 const told = new Map(), tellLive = () => { for (const id of pages) { const l = desk.live(id), t = JSON.stringify(l); if (told.get(id) !== t) { told.set(id, t); out([id], { live: l }); } } };
-const heard = () => { const { name, bpm, character, theme, listening } = desk.heard; return { name, bpm, character, theme, listening }; }; let toldSong = '', kept = 0; const tellSong = ids => { const t = JSON.stringify(heard()); if (t !== toldSong) { toldSong = t; out(ids, { song: heard() }); } };
+const heard = () => { const { name, bpm, character, theme, listening } = desk.heard; return { name, bpm, character, theme, listening }; }; let toldSong = '', kept = ''; const tellSong = ids => { const t = JSON.stringify(heard()); if (t !== toldSong) { toldSong = t; out(ids, { song: heard() }); } };
 const tellOffset = () => process.stdout.write(JSON.stringify({ offset: desk.doc.offset }) + '\n');
 function handle(m) {
-  if (m.music) { desk.setMusic(m.music, now()); desk.song(); if (desk.memory.size && desk.heard.checks !== kept) { kept = desk.heard.checks; dirty = true; } tellSong([...pages]); }
+  if (m.music) { desk.setMusic(m.music, now()); desk.song(); const k = desk.heard.name + desk.heard.checks + desk.heard.theme; if (desk.memory.size && k !== kept) { kept = k; dirty = true; } tellSong([...pages]); }
   else if (m.open) { pages.add(m.open); out([m.open], { doc: desk.doc }); out([m.open], { song: heard() }); tellLive(); }
   else if (m.drop) { pages.delete(m.drop); told.delete(m.drop); desk.drop(m.drop); tellLive(); }
   else if (m.from && m.msg && typeof m.msg === 'object') {

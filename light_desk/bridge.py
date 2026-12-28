@@ -205,15 +205,21 @@ class Bridge:
         song, at = {"title": m.title or "", "artist": m.artist or ""}, m.timestamp / 1e6
         p = m.progress if getattr(m.progress, "track_duration", None) is not None else None
         where = {"at": at, "position": p.track_progress / 1000, "speed": p.playback_speed / 1000, "duration": p.track_duration / 1000} if p else {}
-        if song == self.song:
+        s = self.ear.song
+        another = bool(where and s and abs(s.duration - where["duration"]) > 2 and at > self.now() + 0.3)  # same title, other recording, still to come
+        if song == self.song and not another:
             self.locate(where)
             if self.pending:  # the announced song is off, the current one goes on
                 self.pending = self.analyzer.next_song = None
-        elif not self.pending or self.pending[1] != song or abs(self.pending[0] - at) > 0.1:
+        elif not self.pending or self.pending[1] != song or abs(self.pending[0] - at) > 0.1 or self.progress.get("duration") != where.get("duration", self.progress.get("duration")):
             self.pending, self.progress = (at, song), where
             self.analyzer.new_song(at)
         elif where:
             self.progress = where
+
+    def now(self) -> float:
+        """The moment that is heard now, on the clock of Music Assistant."""
+        return self.client.compute_server_time(self.client.now_us()) / 1e6
 
     def locate(self, where: dict) -> None:
         """Position in the song that plays."""
@@ -251,6 +257,7 @@ class Bridge:
         p = message.payload
         at = p.from_timestamp / 1e6 if p.from_timestamp is not None else None
         if p.roles is None or "player" in p.roles:
+            self.ear.lose(self.now() if at is None else at)
             if at is None:
                 self.analyzer.reset()
             else:
@@ -281,7 +288,7 @@ class Bridge:
         on = bool(c and c.connected)
         out = {"connected": on, "server": c.server_info.name if on and c.server_info else "", "player": self.name, "playing": on and self.playing}
         if out["playing"]:
-            now = c.compute_server_time(c.now_us()) / 1e6
+            now = self.now()
             if self.pending and self.pending[0] <= now:
                 self.song, self.pending = self.pending[1], None
                 log.info("Song: %s - %s", self.song["artist"], self.song["title"])
@@ -297,27 +304,43 @@ class Bridge:
     def part(self, t: float) -> dict:
         """What plays at t: from memory, else from the lyrics, else by ear."""
         heard = self.analyzer.around(t)
-        return self.ear.parts_around(t, self.analyzer.on_beat) or self.ear.by_lyrics(t, heard) or heard
+        known = self.ear.parts_around(t, self.analyzer.on_beat)
+        if known:
+            return known
+        p = self.ear.by_lyrics(t, heard) or heard
+        rise = 16 * 60 / self.analyzer.anchor_at(t)[2]  # beats that lead up to a peak, as far as it is known in time
+        if p["section"] in ("calm", "verse") and p["next"] == "drop" and p["end"] is not None:
+            if t > p["end"] - rise:
+                return p | {"section": "build", "start": max(p["start"], p["end"] - rise)}
+            return p | {"next": "build", "end": p["end"] - rise}
+        return p
 
     def count_bars(self, now: float) -> None:
         """Remembers where the first beats are, and uses that the next time."""
         a, s, p = self.analyzer, self.ear.song, self.ear.position(now)
-        if not s or p is None or not a.locked:
+        if not s or p is None or not a.locked or a.song_t > now:  # the analysis may already be in the next song
             return
-        if s.ones and not a.one:
-            a.tell_one(now - p + min(s.ones, key=lambda x: abs(x - p)), now)
-        elif a.one == "heard" and not s.one_by_hand and (not s.ones or p - s.ones[-1] > 10):
-            s.ones.append(round(p + a.to_one(now), 2))
+        near = min(s.ones, key=lambda x: abs(x - p), default=None)
+        if near is not None and abs(near - p) < 20 and (not a.one or (a.one == "heard" and s.one_by_hand)):
+            a.tell_one(now - p + near, now)  # farther away the tempo is not exact enough to count that far
+        elif a.counted(now) and (near is None or abs(near - p) > 10):
+            back = range(0, 60, 10) if near is None else (0,)  # also for what came before it was found out
+            s.ones += [round(p - x + a.to_one(now - x), 2) for x in back if p - x > 3 and now - x > max(a.since, a.anchors[0][0])]
 
     def this_is_one(self) -> None:
         """Someone tapped on the first beat of a bar."""
         c = self.client
         if not (c and c.connected and self.playing):
             return
-        now = c.compute_server_time(c.now_us()) / 1e6
-        s, p = self.ear.song, self.ear.position(now)
-        if self.analyzer.tell_one(now, now) and s and p is not None:
-            s.ones, s.one_by_hand = [round(p + self.analyzer.to_one(now), 2)], True
+        a, now = self.analyzer, self.now()
+        if not a.locked or a.song_t > now:
+            return
+        s, p, before = self.ear.song, self.ear.position(now), a.counted(now)
+        by = a.tell_one(now, now)
+        if s and p is not None:
+            moved = by * 60 / a.anchor_at(now)[2]
+            old = [round(x - moved, 2) for x in s.ones if abs(x - p) > 5] if before else []  # the other known ones were off by as much
+            s.ones, s.one_by_hand = [*old, round(p + a.to_one(now), 2)], True
             self.ear.library.put(s)
             self.ear.version += 1
 
@@ -330,7 +353,7 @@ class Bridge:
             try:
                 self.ear.edit(m.get("parts"), m.get("upto", 0))
                 self.ease()
-            except (TypeError, ValueError, IndexError, KeyError):
+            except (TypeError, ValueError, IndexError, KeyError, OverflowError):
                 log.warning("Ignored unusable song parts")
         self.told = -1  # every page shows what really counts now
 

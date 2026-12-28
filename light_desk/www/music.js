@@ -34,13 +34,13 @@ function analyze(channels, sr) {
   const so = [...en].sort((a, b) => a - b), p10 = so[Math.floor(T * .1)], p90 = so[Math.floor(T * .9)], nn = en.map(v => C((v - p10) / (p90 - p10 || 1)));
   const gl = nn.map((_, t) => { const w = nn.slice(Math.max(0, t - 1), t + 2).sort((a, b) => a - b); return w[w.length >> 1]; });
   const flat = (p90 - p10) < .25 * p90; // hardly any dynamics: treat as one continuous part
-  let section = gl.map(v => flat ? 'drop' : v > .68 ? 'drop' : 'calm');
+  let section = gl.map(v => flat ? 'drop' : v > .68 ? 'drop' : v > .4 ? 'verse' : 'calm');
   const runs = () => { const r = []; section.forEach((t, i) => { const z = r[r.length - 1]; z && z.t === t ? z.n++ : r.push({ t, i, n: 1 }); }); return r; };
   for (const r of runs()) if (r.n < 3 && r.i > 0) for (let i = 0; i < r.n; i++) section[r.i + i] = section[r.i - 1];
-  for (const r of runs()) if (r.t === 'calm') {
+  for (const r of runs()) if (r.t !== 'drop') {
     const end = r.i + r.n;
     if (end >= T) { if (r.i > 0) section.fill('outro', r.i); }
-    else section.fill('build', Math.max(r.i, end - Math.min(8, Math.ceil(r.n / 2))), end);
+    else if (section[end] === 'drop') section.fill('build', Math.max(r.i, end - Math.min(8, Math.ceil(r.n / 2))), end);
   }
   const parts = runs().map(r => ({ a: r.i * 4, e: (r.i + r.n) * 4, section: r.t }));
   const mx = p90 / 4 || 1;
@@ -70,7 +70,7 @@ const DEMOS = {
   demo3: makeDemo('Demo Drum and Bass', 172, 'dnb', { energy: .95, valence: .3, danceability: .6, acousticness: .02, hardness: .85, dynamics: .6 }, [[50, 57, 65], [50, 57, 65], [58, 62, 65], [55, 62, 70]], [8, 'calm'], [8, 'build'], [32, 'drop'], [8, 'calm'], [8, 'build'], [32, 'drop'], [6, 'outro']),
 };
 const DEMO = DEMOS.demo;
-const BASE = { calm: .3, build: .55, drop: 1, outro: .3 };
+const BASE = { calm: .3, verse: .5, build: .6, drop: 1, bridge: .4, outro: .3 };
 
 class Player {
   constructor() { this.kind = 'demo'; this.plan = DEMO; this.duration = DEMO.duration; this.pos = 0; this.playing = false; this.sound = false; this.tap = { name: '', bpm: 120, origin: 0, section: 'calm', from: 0, idx: 0 }; this.ctx = null; }

@@ -7,6 +7,10 @@
 - Song, Parts: see and correct the parts by hand. Your corrections also improve the judgement of all other songs.
 - Finds the chorus with time-stamped lyrics from lrclib.net, already the first time a song plays. Only times are stored, no text. Can be turned off with the option `online_lyrics`.
 - Finds the first beat of the bar, and light changes land on it. Can be corrected with "This is beat one".
+- 16 more color themes, and a much wider choice: a playlist no longer stays in the same few colors. Songs heard before get a new color once.
+- Two more song parts: verse, steady with some rhythm, and bridge, one kind of lamp in the second color as a contrast before the last peak. Build now only leads up to a peak.
+- Song, Overview: everything the automatic show has chosen for a song, and what runs right now.
+- Setup, Profile: how long a spot stays dark while its color or gobo wheel turns. New: also dark at a gobo change.
 
 ## 0.4.4
 

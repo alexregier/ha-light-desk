@@ -1,6 +1,6 @@
 /* Light engine. No DOM, no audio: runs in the browser and unchanged in Node.
    Input: music state m { beat, bpm, level, section, nth, beatsIn, len, next, nextIn }
-     section/next = 'calm' | 'build' | 'drop' | 'outro'; nth = how many parts of this kind came before; nextIn in beats or Infinity
+     section/next = 'calm' | 'verse' | 'build' | 'drop' | 'bridge' | 'outro'; nth = how many parts of this kind came before; nextIn in beats or Infinity
    A new source (such as Music Assistant) only has to deliver this object and a song key.
    rig = { profiles: [Profile], fixtures: [{ profile, address, ... }] }  Output: one state per fixture, plus toDmx(). */
 (function (root) {
@@ -19,6 +19,10 @@ const THEMES = [
   ['Cherry', '#e00030', '#ff70a0', '#ffffff'], ['Lagoon', '#00c0b0', '#ff7a20', '#fff2d8'], ['Dusk', '#ff6a20', '#8030e0', '#ffc890'],
   ['Acid', '#90f000', '#00b0ff', '#ffffff'], ['Rose', '#ff8090', '#ffe0d0', '#c02060'], ['Midnight', '#1020ff', '#a040ff', '#c0d8ff'],
   ['Amber', '#ff9000', '#ffe2a8', '#e02010'], ['Blood moon', '#d00000', '#ffffff', '#ff5010'], ['Aurora', '#00e080', '#3060ff', '#d040ff'], ['White', '#ffffff', '#ffe8c8', '#c8e0ff'],
+  ['Festival', '#ff8000', '#00a0ff', '#ffffff'], ['Miami', '#ff2fa0', '#00c8e0', '#ffffff'], ['Siren', '#ff1010', '#1040ff', '#ffffff'], ['Lava', '#ff1800', '#ffa000', '#fff0d0'],
+  ['Sunset', '#ff5a10', '#ff2a80', '#ffe0c0'], ['Citrus', '#ffd000', '#30d020', '#ffffff'], ['Tropic', '#00c060', '#ffc800', '#fff8e0'], ['Candy', '#ff60b0', '#50c0ff', '#ffffff'],
+  ['Violet', '#8020ff', '#ff40a0', '#f0e0ff'], ['Deep purple', '#6010d0', '#2040ff', '#d0c0ff'], ['Crimson', '#e00020', '#8010a0', '#ffe0e0'], ['Gold', '#ffb020', '#ffffff', '#ffffff'],
+  ['Electric', '#0060ff', '#ffffff', '#ffffff'], ['Toxic', '#30ff20', '#ffffff', '#ffffff'], ['Steel', '#a8c8f0', '#2060d0', '#ffffff'], ['Moonlight', '#6080ff', '#e8f0ff', '#ffffff'],
 ];
 
 // s = place in the room (-1 left, 1 right), b = beats times speed. Returns sideways swing and depth from -1 to 1.
@@ -109,20 +113,28 @@ const TRAITS = {
   dimmer: { full: [.65, .3, 0, .95], off: [0, .1, 0, 0], breathe: [.12, 0, .1, .5], pulse: [.7, .45, .3, .4], double: [1, .9, .3, .2], chase: [.7, .35, .75, .3], bounce: [.6, .2, .95, .2], alternate: [.85, .75, .5, .15], pairs: [.35, .1, .55, .2], sparkle: [.75, .4, 1, .3] },
   gobo: { open: [.7, .5, .05, .8], bubbles: [.3, 0, .6, .3], zebra: [.55, .7, .25, .2], maze: [.75, 1, .2, .1], swirl: [.7, .3, .9, .5], burst: [.55, .15, .35, .95], clover: [.25, 0, .8, .2], ring: [.35, .15, .4, .4] },
   // Themes: [energy, edge, happy, warm]
-  theme: { Ember: [.7, .5, .6, 1], Ocean: [.45, .15, .4, .1], 'Neon night': [.85, .5, .6, .4], Carnival: [.8, .15, 1, .8], Forest: [.25, 0, .6, .5], Ice: [.35, .35, .25, 0], Cherry: [.6, .3, .7, .7], Lagoon: [.6, .1, .9, .6], Dusk: [.3, .1, .3, .7], Acid: [.95, .75, .65, .3], Rose: [.2, 0, .65, .8], Midnight: [.35, .25, .1, .15], Amber: [.25, 0, .65, 1], 'Blood moon': [.9, 1, .1, .7], Aurora: [.7, .15, .5, .25], White: [.75, .9, .25, .4] },
+  theme: { Ember: [.7, .5, .6, 1], Ocean: [.45, .15, .4, .1], 'Neon night': [.85, .5, .6, .4], Carnival: [.8, .15, 1, .8], Forest: [.25, 0, .6, .5], Ice: [.35, .35, .25, 0], Cherry: [.6, .3, .7, .7], Lagoon: [.6, .1, .9, .6], Dusk: [.3, .1, .3, .7], Acid: [.95, .75, .65, .3], Rose: [.2, 0, .65, .8], Midnight: [.35, .25, .1, .15], Amber: [.25, 0, .65, 1], 'Blood moon': [.9, 1, .1, .7], Aurora: [.7, .15, .5, .25], White: [.75, .9, .25, .4],
+    Festival: [.9, .3, .75, .6], Miami: [.75, .15, .9, .5], Siren: [.95, .7, .3, .35], Lava: [.85, .6, .45, .95], Sunset: [.5, .1, .7, .8], Citrus: [.75, .1, .95, .7], Tropic: [.7, .1, .95, .65], Candy: [.6, .05, .95, .45],
+    Violet: [.55, .25, .35, .35], 'Deep purple': [.4, .35, .05, .15], Crimson: [.5, .6, .05, .6], Gold: [.55, .2, .8, .9], Electric: [.9, .7, .4, .15], Toxic: [.95, .9, .3, .2], Steel: [.6, .8, .15, .1], Moonlight: [.15, .05, .2, .1] },
 };
 TRAITS.lamps = { both: [], spot: [], beam: [] }; // which lamps are lit, only rated, see pickLamps
 const WEIGHTS = { movement: [1.3, .9, .7, .6], dimmer: [1.6, .9, .7, .5], gobo: [.7, 1, .8, .6], theme: [.7, .9, 1.3, .5] };
-const SECTION_ENERGY = { calm: e => .5 * e, build: e => .15 + .65 * e, drop: e => Math.min(1, .1 + .95 * e), outro: e => .35 * e };
+/* calm: little light. verse: steady with some rhythm. build: leads up to a peak. drop: the peak. bridge: contrast, one kind of lamp in color 2. outro: fades. */
+const SECTIONS = ['calm', 'verse', 'build', 'drop', 'bridge', 'outro'], BRIGHT = { calm: .5, verse: .65, build: .8, drop: 1, bridge: .55, outro: .4 };
+const SECTION_ENERGY = { calm: e => .5 * e, verse: e => .1 + .6 * e, bridge: e => .05 + .45 * e, build: e => .15 + .65 * e, drop: e => Math.min(1, .1 + .95 * e), outro: e => .35 * e };
 
+/* Two main colors that look like the same one: nearly the same hue, or both close to white */
+const hueOf = h => { const [a, b, c] = rgb(h), m = Math.max(a, b, c), d = m - Math.min(a, b, c); return d < 60 ? null : (60 * (m === a ? (b - c) / d : m === b ? 2 + (c - a) / d : 4 + (a - b) / d) + 360) % 360; };
+const alike = (a, b) => { const x = hueOf(a), y = hueOf(b); return x === null || y === null ? x === y : Math.min(Math.abs(x - y), 360 - Math.abs(x - y)) < 32; };
 const KINDS = { spot: 'spots', beam: 'washes' };
+const QUIET = ['full', 'breathe', 'pairs'];
 const LISTENING = ['Listening', '#ffd9a8', '#ffffff', '#ffffff'];
 /* Not every look needs all lamps. Soft songs and parts get washes alone, hard and sparse ones spots alone. Peaks start with everything.
    Sets look.lamps to 'both', 'spot' or 'beam' and returns whether the whole song uses one kind. */
 function pickLamps(looks, c, edge, r, taste, listening) {
   const like = x => .1 * (taste['lamps:' + x] || 0), spots = clamp(1.4 * edge - .15 - .3 * c.acousticness + like('spot') - like('beam')), whole = !listening && c.energy < .4 && c.dynamics < .35 && like('both') <= 0, kind = r() < spots ? 'spot' : 'beam';
   for (const [section, l] of Object.entries(looks)) {
-    const share = { calm: .6, build: .35, drop: .2, outro: .6 }[section] + .3 * (.5 - c.energy) + .25 * c.dynamics * (section === 'drop' ? -1 : 1) + like('spot') / 2 + like('beam') / 2 - like('both');
+    const share = { calm: .6, verse: .45, build: .3, drop: .2, bridge: 1.5, outro: .6 }[section] + .3 * (.5 - c.energy) + .25 * c.dynamics * (section === 'drop' ? -1 : 1) + like('spot') / 2 + like('beam') / 2 - like('both');
     l.forEach((o, i) => { const alone = r() < share, x = r() < spots ? 'spot' : 'beam'; // always two draws, so a rating changes as little as possible
       o.lamps = listening ? 'both' : whole ? kind : alone && !(section === 'drop' && (i === 0 || i === l.length - 1)) ? x : 'both'; });
   }
@@ -134,7 +146,7 @@ function pickLamps(looks, c, edge, r, taste, listening) {
 const BUSY = ['double', 'chase', 'bounce', 'alternate', 'sparkle'], STILL = ['still', 'center'];
 function pickMovers(looks, c, edge, r) {
   for (const [section, l] of Object.entries(looks)) l.forEach((o, i) => {
-    const big = section === 'drop' && i === 0, x = r(), y = r(), pose = STILL[r() < .6 ? 0 : 1], none = { calm: .15, build: .1, drop: 0, outro: .2 }[section] + .3 * edge;
+    const big = section === 'drop' && i === 0, x = r(), y = r(), pose = STILL[r() < .6 ? 0 : 1], none = { calm: .15, verse: .1, build: .05, drop: 0, bridge: .1, outro: .2 }[section] + .3 * edge;
     const all = section === 'drop' ? clamp(.15 + .55 * (c.energy - .4) + (big ? .35 : 0)) : .1 * c.energy;
     if (x < none && !big) { o.movement = pose; o.beamMovement = pose; return; }
     if (x > 1 - all && o.lamps === 'both') { if (y < .6 && o.movement !== 'random') o.beamMovement = o.movement; return; } // often the same move for the whole row
@@ -144,7 +156,7 @@ function pickMovers(looks, c, edge, r) {
 }
 
 /* Light profile of a song. Every choice is scored against the character; chance only picks between equally fitting options.
-   choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character?, theme?, listening? }
+   choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character?, theme?, listening?, avoid?: themes of the last songs }
    taste = { 'movement:fan': -3 to 3, ... } learned from ratings. */
 function songProfile(key, choice = {}, features = {}, taste = {}) {
   const v = choice.variant | 0, r = rng(hashS(key + '#' + v)), bpm = features.bpm || 120;
@@ -152,7 +164,14 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   const edge = clamp(c.hardness * (1.1 - .3 * c.valence) - .25 * soft), playful = clamp(c.danceability * (.15 + .95 * c.valence) - .35 * edge), grand = clamp(.25 + .75 * c.dynamics - .3 * edge);
   const rate = (kind, name, target) => -TRAITS[kind][name].reduce((a, t, i) => a + WEIGHTS[kind][i] * (t - target[i]) ** 2, 0) + .07 * (taste[kind + ':' + name] || 0);
   const choose = (kind, target, names, used = []) => { const l = names.map(n => [n, rate(kind, n, target) - (used.includes(n) ? .22 : 0)]).sort((a, b) => b[1] - a[1]), top = l.filter(x => x[1] > l[0][1] - .07).slice(0, 4); return top[Math.floor(r() * top.length)][0]; };
-  const found = choose('theme', [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], THEMES.map(t => t[0]));
+  const found = chooseTheme();
+  /* Mood cannot be measured. Without it only energy and hardness count, loosely, so many themes fit and the song's name decides.
+     Themes and hues of the last few songs step back, so a playlist does not stay in one color. */
+  function chooseTheme() {
+    const mood = Number.isFinite(choice.character?.valence) || (Number.isFinite(features.character?.valence) && features.character.valence !== .5), target = [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], W = mood ? WEIGHTS.theme : [.35, .5, 0, 0];
+    const avoid = (features.avoid || []).map(n => THEMES.find(t => t[0] === n)).filter(Boolean), l = THEMES.map(t => [t[0], -TRAITS.theme[t[0]].reduce((a, x, i) => a + W[i] * (x - target[i]) ** 2, 0) + .07 * (taste['theme:' + t[0]] || 0) - (avoid.includes(t) ? .5 : avoid.some(a => alike(a[1], t[1])) ? .15 : 0)]).sort((a, b) => b[1] - a[1]);
+    const top = l.filter(x => x[1] > l[0][1] - (mood ? .09 : .13)).slice(0, mood ? 6 : 14); return top[Math.floor(r() * top.length)][0];
+  }
   // The colors belong to the song: once chosen they stay (features.theme), however the measurement develops. Until the first one it stays warm white.
   const auto = features.theme || found, t = choice.custom ? ['Custom colors', ...choice.custom] : !choice.theme && features.listening ? LISTENING : THEMES.find(x => x[0] === (choice.theme || auto)) || THEMES[0];
   const accent = choice.custom || Math.min(...rgb(t[3])) > 150 ? 3 : 2; // the third color only if it is close to white, so no look falls out of the two main colors
@@ -162,9 +181,9 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
     fade: lerp(6, 1, c.energy), peak: lerp(.6, 1, clamp(c.energy * 1.2)), reach: lerp(.55, 1, clamp(.6 * c.energy + .5 * grand)),
   };
   const looks = {}, all = k => Object.keys(TRAITS[k]), moves = all('movement').filter(x => !STILL.includes(x)); // pickMovers decides who holds still
-  for (const section of ['calm', 'build', 'drop', 'outro']) {
-    const e = SECTION_ENERGY[section](c.energy), k = section === 'drop' ? 1 : section === 'build' ? .8 : .5, target = [e, edge * k, playful * (section === 'outro' ? .5 : 1), section === 'drop' ? grand : .6 * grand], l = looks[section] = [], used = { m: [], d: [], b: [], w: [], g: [] };
-    const patterns = section === 'calm' || section === 'outro' ? ['full', 'breathe', 'pairs'] : all('dimmer').filter(x => x !== 'off'); // quiet parts do not flash
+  for (const section of SECTIONS) {
+    const e = SECTION_ENERGY[section](c.energy), k = { drop: 1, build: .8, verse: .7 }[section] || .5, target = [e, edge * k, playful * (section === 'outro' ? .5 : 1), section === 'drop' ? grand : .6 * grand], l = looks[section] = [], used = { m: [], d: [], b: [], w: [], g: [] };
+    const patterns = { calm: QUIET, bridge: QUIET, outro: QUIET, verse: [...QUIET, 'pulse', 'chase', 'bounce'] }[section] || all('dimmer').filter(x => x !== 'off'); // quiet parts do not flash, a verse has rhythm but keeps the hard patterns for later
     for (let i = 0; i < (section === 'drop' ? 5 : 3); i++) {
       // Washes carry the mood: calmer than the spots.
       const low = [e * .75, target[1] * .7, target[2] * .8, target[3]], o = {
@@ -174,10 +193,11 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
       o.beam = choose('dimmer', low, section === 'drop' && i === 0 ? ['full', 'pulse'] : patterns.filter(x => !BUSY.includes(o.dimmer) || !BUSY.includes(x)), used.w); // never two busy patterns at once, and the washes fill the room when a peak opens
       used.m.push(o.movement); used.d.push(o.dimmer); used.b.push(o.beamMovement); used.w.push(o.beam); used.g.push(o.gobo);
       const want = lerp(16, 150, e ** 1.5); o.tempo = [.25, .5, 1, 2].filter(x => bpm * x < 235).reduce((a, x) => Math.abs(Math.log(bpm * x / want)) < Math.abs(Math.log(bpm * a / want)) ? x : a);
-      o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * { calm: .5, build: .8, drop: 1, outro: .4 }[section];
+      o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * BRIGHT[section];
       o.twoTone = playful > .45 && r() < playful - .2;
       // Color 1 runs through the whole song, with color 2, alone, or for a moment with white. Hard peaks may turn white completely.
       const single = r() > colorful + (section === 'drop' ? .35 : 0), pair = section === 'drop' && i === 4 && accent === 3 && edge > .45 ? [3, 3] : single ? [1, 1] : section === 'drop' ? [[1, 2], [2, 1], [1, accent], [2, 1], [1, 2]][i] : [[1, 2], [2, 1], [1, accent]][i];
+      if (section === 'bridge') pair.fill(2);
       o.colors = pair.map(k => t[k]); o.color = pair[0] === pair[1] ? 'single' : e > .6 && r() < playful * .7 ? (r() < .5 ? 'bar' : 'alternate') : grand > .6 && edge < .35 && r() < .6 ? (r() < .5 ? 'blend' : 'gradient') : 'split';
       l.push(L(section + i, '', o));
     }
@@ -230,7 +250,8 @@ const K = (s) => s.split(' ').map(x => ({ kind: x, value: 0 }));
 const wheel = (twoTone, width, ...l) => [...l.map(([name, color], i) => ({ name, color, color2: '', value: Math.floor(i * width + width / 2) })), ...(twoTone ? l.map(([name, color], i) => { const n = l[(i + 1) % l.length]; return { name: name + ' / ' + n[0], color, color2: n[1], value: Math.floor((i + l.length) * width + width / 2) }; }) : [])];
 const WHEEL_COLORS = [['White', '#ffffff'], ['Red', '#ff1010'], ['Green', '#10d030'], ['Blue', '#1030ff'], ['Yellow', '#ffe020'], ['Orange', '#ff7a10'], ['Light blue', '#40c8ff'], ['Pink', '#ff30a0']];
 const goboWheel = () => ['open', 'bubbles', 'zebra', 'maze', 'swirl', 'burst', 'clover', 'ring'].map((pattern, i) => ({ pattern, value: i * 8 + 4 }));
-const SPOT = { role: 'spot', panRange: 540, tiltRange: 230, swing: 50, beamAngle: 13, dimMin: 0, dimMax: 255 }, WASH = { role: 'wash', panRange: 540, tiltRange: 180, swing: 50, beamAngle: 25, dimMin: 8, dimMax: 134, open: 255, strobeSlow: 135, strobeFast: 239, colorwheel: [], gobos: [] };
+const WHEEL_DARK = 140; // ms, an estimate, set per profile
+const SPOT = { role: 'spot', colorDark: WHEEL_DARK, goboDark: WHEEL_DARK, panRange: 540, tiltRange: 230, swing: 50, beamAngle: 13, dimMin: 0, dimMax: 255 }, WASH = { role: 'wash', panRange: 540, tiltRange: 180, swing: 50, beamAngle: 25, dimMin: 8, dimMax: 134, open: 255, strobeSlow: 135, strobeFast: 239, colorwheel: [], gobos: [] };
 /* Templates from manuals of similar devices. Only the device's own manual or a test shows whether they match. */
 const TEMPLATES = [
   { id: 'spot', name: 'Spot 80W, 11 channels', ...SPOT, channels: K('pan panfine tilt tiltfine colorwheel gobo shutter dimmer tempo fixed fixed'), open: 252, strobeSlow: 131, strobeFast: 16, colorwheel: wheel(true, 8, ...WHEEL_COLORS), gobos: goboWheel() },
@@ -313,13 +334,14 @@ class Engine {
       const v = this.from && this.from[i];
       if (v && k < 1) { f.dim = lerp(v.dim, f.dim, k); if (f.wheel < 0) f.rgb = f.rgb.map((c, j) => lerp(v.rgb[j], c, k)); f.angle = lerp(v.angle, f.angle, k); f.zoom = lerp(v.zoom, f.zoom, k); }
       if (prev) { const max = 2.4 * dt; f.pan = prev[i].pan + clamp(f.pan - prev[i].pan, -max, max); f.tilt = prev[i].tilt + clamp(f.tilt - prev[i].tilt, -max, max); // motors are slow
-        f.wheelTime = f.wheel >= 0 && f.wheel !== prev[i].wheel ? .14 : Math.max(0, (prev[i].wheelTime || 0) - dt); }
+        const p = profileOf(rig, rig.fixtures[i]), turn = Math.max(f.wheel >= 0 && f.wheel !== prev[i].wheel ? p.colorDark ?? WHEEL_DARK : 0, has(p, 'gobo') && f.gobo !== prev[i].gobo ? p.goboDark ?? WHEEL_DARK : 0) / 1000;
+        f.wheelTime = Math.max(turn, (prev[i].wheelTime || 0) - dt, 0); }
     });
     this.last = fresh.map(f => ({ ...f }));
     const blind = Math.max(ctl.blinder ? 1 : 0, x.blinder * ctl.intensity), hz = ctl.strobeAllowed ? (ctl.strobe ? 11 : x.strobe) : 0;
     this.info = { source, look, name: look.name, palette: look.palette || '', blinder: blind };
     return fresh.map(f => {
-      f.dim *= x.dark; f.strobe = hz; if (hz) f.dim = Math.max(f.dim, .8); if (f.wheelTime > 0) f.dim = 0; // the color wheel turns in the dark
+      f.dim *= x.dark; f.strobe = hz; if (hz) f.dim = Math.max(f.dim, .8); if (f.wheelTime > 0) f.dim = 0; // color and gobo wheel turn in the dark
       f.blind = blind;
       if (blind > .01) { f.dim = Math.max(f.dim, blind); if (f.wheel < 0) f.rgb = f.rgb.map((c, j) => lerp(c, [255, 236, 205][j], blind * .8)); }
       if (ctl.blackout) f.dim = 0;
@@ -354,10 +376,10 @@ const isHex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 /* Accept imported or saved rig data with valid values only */
 function sanitizeRig(x) {
   const z = (v, a, b, f) => v !== '' && v !== null && Number.isFinite(+v) ? clamp(+v, a, b) : f, t = (v, f) => String(v || f).slice(0, 24); if (!x || !Array.isArray(x.profiles) || !Array.isArray(x.fixtures) || !x.profiles.length) throw new Error('Not a rig');
-  const profiles = x.profiles.slice(0, 20).map((p, i) => ({ id: t(p.id, 'p' + i), name: t(p.name, 'Fixture'), role: ['beam', 'wash'].includes(p.role) ? p.role : 'spot', dimMin: z(p.dimMin, 0, 255, 0), dimMax: z(p.dimMax, 0, 255, 255), channels: (p.channels || []).slice(0, 40).map(k => ({ kind: CHANNELS[k.kind] ? k.kind : 'fixed', value: Math.round(z(k.value, 0, 255, 0)) })), panRange: z(p.panRange, 90, 720, 540), tiltRange: z(p.tiltRange, 90, 360, 270), swing: z(p.swing, 5, 90, 50), beamAngle: z(p.beamAngle, 1, 60, 10), open: z(p.open, 0, 255, 255), closed: z(p.closed, 0, 255, 0), strobeSlow: z(p.strobeSlow, 0, 255, 10), strobeFast: z(p.strobeFast, 0, 255, 250),
+  const profiles = x.profiles.slice(0, 20).map((p, i) => ({ id: t(p.id, 'p' + i), name: t(p.name, 'Fixture'), role: ['beam', 'wash'].includes(p.role) ? p.role : 'spot', dimMin: z(p.dimMin, 0, 255, 0), dimMax: z(p.dimMax, 0, 255, 255), channels: (p.channels || []).slice(0, 40).map(k => ({ kind: CHANNELS[k.kind] ? k.kind : 'fixed', value: Math.round(z(k.value, 0, 255, 0)) })), panRange: z(p.panRange, 90, 720, 540), tiltRange: z(p.tiltRange, 90, 360, 270), colorDark: Math.round(z(p.colorDark, 0, 2000, WHEEL_DARK)), goboDark: Math.round(z(p.goboDark, 0, 2000, WHEEL_DARK)), swing: z(p.swing, 5, 90, 50), beamAngle: z(p.beamAngle, 1, 60, 10), open: z(p.open, 0, 255, 255), closed: z(p.closed, 0, 255, 0), strobeSlow: z(p.strobeSlow, 0, 255, 10), strobeFast: z(p.strobeFast, 0, 255, 250),
     colorwheel: (p.colorwheel || []).slice(0, 24).map(s => ({ name: t(s.name, 'Color'), color: isHex(s.color) ? s.color : '#ffffff', color2: isHex(s.color2) ? s.color2 : '', value: Math.round(z(s.value, 0, 255, 0)) })), gobos: (p.gobos || []).slice(0, 24).map(g => ({ pattern: GOBOS.includes(g.pattern) ? g.pattern : 'open', value: Math.round(z(g.value, 0, 255, 0)) })) }));
   return { v: 1, profiles, fixtures: x.fixtures.slice(0, 32).map(l => ({ profile: profiles.some(p => p.id === t(l.profile, '')) ? t(l.profile, '') : profiles[0].id, address: Math.round(z(l.address, 1, 512, 1)), panInvert: !!l.panInvert, tiltInvert: !!l.tiltInvert, panZero: z(l.panZero, -180, 180, 0), frame: [0, 1, 2, 3].map(i => { const c = l.frame?.[i]; return Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? [clamp(c[0], -360, 360), clamp(c[1], -180, 180)] : null; }) })) };
 }
-const api = { COLORS, colorAt, Aim, OFFSET, SETTINGS, isHex, TEMPLATES, groupOf, Engine, AREA, toDmx, songProfile, sanitizeRig, conflicts, assignAddresses, profileOf, nearestColor, has, rgb, RIG, CHANNELS, LABELS, THEMES, CHARACTER, PRESETS, TRAITS, SCENES, MOVES, DIMMER, GOBOS, clamp, lerp, frac, mod, makeLook: L };
+const api = { SECTIONS, COLORS, colorAt, Aim, OFFSET, SETTINGS, isHex, TEMPLATES, groupOf, Engine, AREA, toDmx, songProfile, sanitizeRig, conflicts, assignAddresses, profileOf, nearestColor, has, rgb, RIG, CHANNELS, LABELS, THEMES, CHARACTER, PRESETS, TRAITS, SCENES, MOVES, DIMMER, GOBOS, clamp, lerp, frac, mod, makeLook: L };
 if (typeof module !== 'undefined') module.exports = api; else root.LightEngine = api;
 })(this);

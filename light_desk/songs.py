@@ -1,7 +1,7 @@
 """Remembers how songs are built. The first time a song plays, its parts are only known as they come.
 Meanwhile its loudness is noted every half second. With that the whole song is judged at once, which is
 far more reliable, and from the second time on every peak is known in advance. Parts set by hand always win,
-and they also teach the limits between calm, build and peak that all other songs are judged by.
+and they also teach the limits between calm, verse and peak that all other songs are judged by.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from lyrics import Line, stretches
 
 log = logging.getLogger("light_desk")
 CELL = 0.5  # seconds
-KINDS = ("calm", "build", "drop", "outro")
+KINDS = ("calm", "verse", "build", "drop", "bridge", "outro")
+LEVELS = ("calm", "verse", "drop")  # what loudness tells apart. A build leads to a peak, a bridge is the odd one out before the last
 CALM, PEAK = 6.75, 2.5  # dB below the loud parts of the song: more is calm, less is a peak
 KEEP_SONGS = 1000
 MIN_PART = 2.0  # seconds
@@ -62,6 +63,8 @@ class Song:
         self.upto = 0.0  # up to here, the rest was not known yet
         self.parts: list[Part] = []  # found by itself, empty until enough of the song was heard
         self.lines: list[Line] | None = None  # when which line is sung, None: not asked yet
+        self.sung_for: list[Line] | None = None
+        self.sung: tuple[list, list] | None = None
         self.ones: list[float] = []  # some moments that are the first beat of a bar
         self.one_by_hand = False
 
@@ -85,10 +88,16 @@ class Song:
         gap = np.minimum(np.percentile(smooth, 90, 0) - smooth, 20).mean(1)
         return np.where(smooth.mean(1) < -50, 20, gap)
 
+    def singing(self) -> tuple[list, list]:
+        """Chorus and all singing, worked out once per lyrics."""
+        if self.sung_for is not self.lines or self.sung is None:
+            self.sung_for, self.sung = self.lines, stretches(self.lines or [])
+        return self.sung
+
     def signal(self) -> np.ndarray:
         """gaps(), helped by the lyrics: a chorus counts as louder, other singing as less of a peak."""
         gap = self.gaps()
-        chorus, sung = stretches(self.lines or [])
+        chorus, sung = self.singing()
         if chorus:
             t = np.arange(len(gap)) * CELL
             inside = lambda l: np.any([(t >= a - 0.25) & (t < b) for a, b in l], 0)  # noqa: E731
@@ -106,39 +115,62 @@ class Song:
             if cut is not None:
                 peak = cut
         path = smooth_path(gap, calm, peak)
-        n, parts = len(gap), [(0.0, KINDS[path[0]])]
+        n, parts = len(gap), [(0.0, LEVELS[path[0]])]
         for i in range(1, n):
             if path[i] != path[i - 1]:  # the real step is where the sound changes most, close by
                 lo, hi = max(2, i - 5), min(n - 2, i + 6)
                 at = max(range(lo, hi), key=lambda j: abs(gap[j : j + 2].mean() - gap[j - 2 : j].mean()), default=i)
-                parts.append((max(at * CELL, parts[-1][0] + 0.5), KINDS[path[i]]))
-        # Loud from the start on: a song does not open with its peak, so the first loud stretch counts as build.
+                parts.append((max(at * CELL, parts[-1][0] + 0.5), LEVELS[path[i]]))
+        # Loud from the start on: a song does not open with its peak, so the first loud stretch counts as verse.
         if parts[0][1] == "drop":
             end = parts[1][0] if len(parts) > 1 else self.duration
-            parts[0] = (0.0, "build")
+            parts[0] = (0.0, "verse")
             if end > 40:
                 parts.insert(1, (32.0, "drop"))
         last = max((i for i, p in enumerate(parts) if p[1] == "drop"), default=-1)
         if 0 <= last < len(parts) - 1:
             parts = [*parts[: last + 1], (parts[last + 1][0], "outro")]
+        drops = [i for i, p in enumerate(parts) if p[1] == "drop"]
+        if len(drops) >= 3 and parts[drops[-1]][0] - parts[drops[-2] + 1][0] >= 8:
+            parts = [*parts[: drops[-2] + 1], (parts[drops[-2] + 1][0], "bridge"), *parts[drops[-1] :]]
+        parts = self.add_builds(parts, self.gaps())
         self.parts = clean_parts([list(p) for p in parts], self.duration)
 
-    def teach(self) -> tuple[float, float] | None:
-        """The limits that would have found what was set by hand."""
+    @staticmethod
+    def add_builds(parts: list[Part], gap: np.ndarray) -> list[Part]:
+        """The last stretch before a peak leads up to it: long if the sound rises for long, otherwise short."""
+        out: list[Part] = []
+        for i, (at, kind) in enumerate(parts):
+            out.append((at, kind))
+            if kind == "drop" or i + 1 == len(parts) or parts[i + 1][1] != "drop":
+                continue
+            end = parts[i + 1][0]
+            a, b = int(max(at, end - 16) / CELL), int(end / CELL)
+            n = max(1, (b - a) // 4)
+            rises = gap[a : a + n].mean() - gap[max(a, b - n - 1) : max(a + 1, b - 1)].mean() > 3
+            length = min(16.0 if rises else 6.0, (end - at) / 2)
+            if end - at < 8:
+                out[-1] = (at, "build")
+            else:
+                out.append((end - length, "build"))
+        return out
+
+    def teach(self) -> tuple[float | None, float | None] | None:
+        """The limits for calm and peak that would have found what was set by hand, None if it says nothing about one."""
         if not self.mine or self.heard < 0.5:
             return None
         gap = self.signal()
         pairs = [(g, kind_at(self.mine, i * CELL)) for i, g in enumerate(gap) if self.count[i] and i * CELL < self.upto]
-        rank = {"calm": 2, "build": 1, "drop": 0}
+        rank = {"calm": 2, "verse": 1, "drop": 0}
         g, want = np.array([p[0] for p in pairs if p[1] in rank]), np.array([rank[p[1]] for p in pairs if p[1] in rank])
         best = []
         for level, usual, tries in ((2, CALM, np.arange(3, 12.1, 0.25)), (1, PEAK, np.arange(0.5, 6.1, 0.25))):
             if not (want >= level).any() or not (want < level).any():
-                best.append(usual)  # says nothing about this limit
+                best.append(None)
                 continue
             wrong = [((g >= x) != (want >= level)).mean() + 0.004 * abs(x - usual) for x in tries]
             best.append(float(tries[int(np.argmin(wrong))]))
-        return best[0], best[1]
+        return (best[0], best[1]) if best != [None, None] else None
 
     # --- file ---
     def dump(self) -> dict:
@@ -177,7 +209,7 @@ def split(x: np.ndarray) -> float | None:
 
 
 def smooth_path(gap: np.ndarray, calm: float, peak: float) -> np.ndarray:
-    """Calm, build or peak per cell with as few changes as the sound allows."""
+    """Calm, verse or peak per cell with as few changes as the sound allows."""
     cost = np.stack([np.maximum(0, calm - gap), np.maximum(0, peak - gap) + np.maximum(0, gap - calm), np.maximum(0, gap - peak)], 1)
     change = 9.0  # dB times cells that a change has to be worth
     total, back = cost[0].copy(), np.zeros((len(gap), 3), np.int8)
@@ -198,19 +230,18 @@ class Library:
 
     def __init__(self, folder: Path, write: Callable[[Path, bytes], None]) -> None:
         self.folder, self.write = folder, write
-        self.lessons: dict[str, list[float]] = {}
+        self.lessons: dict[str, list[float | None]] = {}
         try:
             d = json.loads((folder / "lessons.json").read_text())
-            self.lessons = {str(k): [float(v[0]), float(v[1])] for k, v in d.items()}
+            self.lessons = {str(k): [None if x is None else float(x) for x in (v[0], v[1])] for k, v in d.items()}
         except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
             pass
 
     @property
     def limits(self) -> tuple[float, float]:
         """Every corrected song counts once, the built-in values count like three."""
-        rows = [[CALM, PEAK]] * 3 + list(self.lessons.values())
-        calm, peak = np.mean(rows, 0)
-        return float(calm), float(peak)
+        calm, peak = ([usual] * 3 + [v[i] for v in self.lessons.values() if v[i] is not None] for i, usual in enumerate((CALM, PEAK)))
+        return sum(calm) / len(calm), sum(peak) / len(peak)
 
     def file(self, title: str, artist: str, duration: float) -> Path:
         name = hashlib.sha1(f"{artist}|{title}|{round(duration)}".encode()).hexdigest()[:20]  # another length is another recording
@@ -231,7 +262,7 @@ class Library:
         lesson = s.teach()
         before = dict(self.lessons)
         if lesson:
-            self.lessons[path.stem] = [round(x, 2) for x in lesson]
+            self.lessons[path.stem] = [x and round(x, 2) for x in lesson]
         else:
             self.lessons.pop(path.stem, None)
         try:
@@ -257,22 +288,29 @@ class Listener:
     def __init__(self, library: Library) -> None:
         self.library = library
         self.song: Song | None = None
-        self.times: list[tuple[float, float]] = []  # (from this time on, time at which the song would be at 0)
+        self.times: list[tuple[float, float | None]] = []  # (from this time on, time at which the song would be at 0, None: not known)
         self.live: list[Part] = []  # parts as they came, in song time
         self.noted: float | None = None  # song time up to which cells are noted in this go
         self.fresh = 0  # cells noted since the last save
+        self.run, self.counted = 0, False  # cells noted in this play, and whether it already counts as one
+        self.before: tuple = ()  # what was going on before a pause
+        self.sizes: dict[int, float] = {}
         self.version = 0  # changes when the pages need a new picture
         self.known: list[Part] = []  # parts known for the whole song when it started, or since they were set by hand
 
     def start(self, title: str, artist: str, duration: float) -> None:
         self.finish()
-        self.times, self.live, self.noted, self.fresh, self.known = [], [], None, 0, []
-        self.song = None
+        if self.song:
+            self.before = (self.song.title, self.song.artist, self.song.duration), self.live, self.run, self.counted
+        self.times, self.live, self.noted, self.fresh, self.known, self.sizes = [], [], None, 0, [], {}
+        self.song, self.run, self.counted = None, 0, False
         if title and 20 <= duration <= 1200:  # no radio streams, no mixes of an hour
             self.song = self.library.get(title, artist, duration)
             if self.song.heard >= 0.8:
                 self.song.judge(self.library.limits)  # with everything learned since
             self.known = self.song.parts
+            if self.before and self.before[0] == (title, artist, duration):  # goes on after a pause
+                _, self.live, self.run, self.counted = self.before
         self.version += 1
 
     def progress(self, at: float, position: float, speed: float) -> None:
@@ -281,8 +319,13 @@ class Listener:
             return  # paused
         zero = at - position
         last = next((z for t, z in reversed(self.times) if t <= at), None)
-        if last is None or abs(last - zero) > 0.15:  # smaller differences are only jitter
+        if last is None or abs(last - zero) > 0.15 or self.times[-1][1] is None:  # smaller differences are only jitter
             self.times = [x for x in self.times if x[0] < at][-20:] + [(at, zero)]
+
+    def lose(self, at: float) -> None:
+        """A skip or seek: from then on the position is not known until Music Assistant tells it."""
+        if self.times and self.times[-1][0] < at - 1:
+            self.times.append((at, None))
 
     def position(self, t: float) -> float | None:
         if not self.song:
@@ -322,6 +365,8 @@ class Listener:
             self.times, s = times, self.song
         if self.noted is None or not -0.3 < p - self.noted < 3 * CELL:  # joined or jumped
             self.noted = p
+            if p < 5:
+                self.run, self.counted = 0, False  # from the start
             self.live = [x for x in self.live if x[0] < p]
         if not self.live or self.live[-1][1] != section:
             self.live.append((p if self.live else 0.0, section))
@@ -332,6 +377,7 @@ class Listener:
             if x is not None:
                 s.note(i, x)
                 self.fresh += 1
+                self.run += 1
             i += 1
         self.noted = max(self.noted, i * CELL) if i * CELL <= p else self.noted
 
@@ -339,7 +385,8 @@ class Listener:
         """The song is over or left. What was heard is worth keeping from ten seconds on."""
         s = self.song
         if s and self.fresh >= 10 / CELL:
-            s.plays += self.fresh * CELL > 0.5 * s.duration
+            if not self.counted and self.run * CELL > 0.5 * s.duration:
+                s.plays, self.counted = s.plays + 1, True
             s.judge(self.library.limits)
             self.library.put(s)
         self.fresh = 0
@@ -352,8 +399,9 @@ class Listener:
         if parts is None:
             s.mine, s.upto = [], 0.0
         else:
-            s.mine = clean_parts(parts, s.duration)
-            s.upto = s.duration if self.complete() else min(s.duration, max(0.0, float(upto)))
+            mine, end = clean_parts(parts, s.duration), s.duration if self.complete() else min(s.duration, max(0.0, float(upto)))
+            s.mine, s.upto = mine, end
+        self.sizes = {}
         s.judge(self.library.limits)
         self.library.put(s)
         self.version += 1
@@ -363,16 +411,16 @@ class Listener:
         s, p = self.song, self.position(t)
         if not s or p is None or not s.lines:
             return None
-        chorus, sung = stretches(s.lines)
+        chorus, sung = s.singing()
         if not chorus:
             return None
         zero, nth = t - p, sum(1 for a, b in chorus if b <= p)
         now = next(((a, b) for a, b in chorus if a <= p < b), None)
         if now:
-            return {"section": "drop" if ear["section"] != "calm" else "build", "start": zero + now[0], "nth": nth, "next": "", "end": None, "size": None}
+            return {"section": "drop" if ear["section"] != "calm" else "verse", "start": zero + now[0], "nth": nth, "next": "", "end": None, "size": None}
         out = dict(ear)
         if out["section"] == "drop" and any(a <= p < b for a, b in sung):
-            out["section"] = "build"  # loud, but a verse
+            out["section"] = "verse"  # loud, but no chorus
         since = max((zero + b for a, b in chorus if b <= p), default=0)
         out["start"] = max(out["start"], since)
         after = next((a for a, _ in chorus if a > p), None)
@@ -395,7 +443,9 @@ class Listener:
         if i + 1 < len(parts):
             out |= {"next": parts[i + 1][1], "end": starts[i + 1]}
         if done and out["section"] == "drop":
-            out["size"] = self.size(parts, i)
+            if i not in self.sizes:
+                self.sizes[i] = self.size(parts, i)
+            out["size"] = self.sizes[i]
         return out
 
     def size(self, parts: list[Part], i: int) -> float:
@@ -412,5 +462,5 @@ class Listener:
         s = self.song
         if not s:
             return None
-        return {"title": s.title, "artist": s.artist, "duration": s.duration, "parts": self.track(), "complete": self.complete(), "mine": bool(s.mine), "plays": s.plays, "lyrics": bool(stretches(s.lines or [])[0]), "one": "hand" if s.one_by_hand else "heard" if s.ones else "",
+        return {"title": s.title, "artist": s.artist, "duration": s.duration, "parts": self.track(), "complete": self.complete(), "mine": bool(s.mine), "plays": s.plays, "lyrics": bool(s.singing()[0]), "one": "hand" if s.one_by_hand else "heard" if s.ones else "",
                 "heard": round(s.heard, 2), "corrected": len(self.library.lessons), "version": self.version}  # fmt: skip
