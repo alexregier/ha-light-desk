@@ -15,6 +15,6 @@ Setup and help: [light_desk/DOCS.md](light_desk/DOCS.md)
 - `light_desk/bridge.py`: joins Music Assistant, serves the page
 - `light_desk/analyzer.py`: finds tempo, beats and song parts
 - `light_desk/server.js`: computes the light, shares its code with the page in `light_desk/www`
-- `tests`: run `node tests/engine.js`, `node tests/aim.js`, `python tests/edge.py`, `python tests/power.py` and `python tests/devices.py` (needs Playwright)
+- `tests`: run `node tests/engine.js`, `node tests/aim.js`, `python tests/edge.py`, `python tests/power.py` and `python tests/devices.py` (needs Playwright). The Python tests need `aiosendspin[server]`
 
 For a new version, raise `version` in `light_desk/config.yaml` and `VERSION` in `light_desk/bridge.py` and add a line to the changelog. Home Assistant then offers the update.
