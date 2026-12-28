@@ -50,11 +50,26 @@ class Desk {
   setMusic(m, t) { if (m.playing && !['beat', 'bpm', 'level', 'beatsIn'].every(k => Number.isFinite(m[k]))) return; this.music = m; this.musicAt = t; this.listen(t); }
   /* What was measured of the current song. Pages get the same values, so they show the same looks as the lamps.
      The first measurement comes early, so it is checked twice and only replaced if the song turned out different. */
-  listen(t) { const m = this.music, h = this.heard, name = m.title ? (m.artist ? m.artist + ' - ' : '') + m.title : 'Music Assistant'; if (h.name !== name) { const o = this.memory.get(name); this.heard = { name, since: t, checks: 0, bpm: o?.bpm || (m.locked ? m.bpm : null), character: cleanChar(o?.character), theme: o?.theme || null, listening: !!m.playing && !!m.title && !o }; if (o) this.heard.checks = num(o.checks, 1, 3, 1); this.profile = null; return; }
-    if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
-    if (m.character && m.title && t - h.since >= [0, 30, 75, Infinity][h.checks]) { h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; } this.song(); this.memory.delete(name); this.memory.set(name, { bpm: h.bpm, character: h.character, theme: h.theme, checks: h.checks }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); } }
-  song() { const h = this.heard, v = `${this.doc.songs[h.name]?.variant | 0}`; if (h.theme && h.variant !== undefined && h.variant !== v) { h.theme = null; this.profile = null; } // "another variant" may pick new colors
-    if (!this.profile) { this.profile = profileFor(this.heard.name, this.heard, this.doc.songs, this.doc.taste); this.engine.key = ''; if (!h.listening && !h.theme && h.name) { h.theme = this.profile.auto; } h.variant = v; } return this.profile; }
+  listen(t) {
+    const m = this.music, name = m.title ? (m.artist ? m.artist + ' - ' : '') + m.title : 'Music Assistant';
+    if (this.heard.name !== name) { // a song heard before starts with its values, a new one listens first
+      const o = this.memory.get(name); this.profile = null;
+      this.heard = { name, since: t, checks: o ? num(o.checks, 1, 3, 1) : 0, bpm: o?.bpm || (m.locked ? m.bpm : null), character: cleanChar(o?.character), theme: o?.theme || null, listening: !o }; return;
+    }
+    const h = this.heard; if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
+    if (!m.character || t - h.since < [0, 30, 75, Infinity][h.checks]) return;
+    h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; }
+    this.song(); this.remember();
+  }
+  remember() { const { name, bpm, character, theme, checks } = this.heard; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { bpm, character, theme, checks }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
+  song() {
+    const h = this.heard, variant = this.doc.songs[h.name]?.variant | 0;
+    if (h.variant !== undefined && h.variant !== variant) { h.theme = null; this.profile = null; } // "another variant" may pick new colors
+    if (this.profile) return this.profile;
+    this.profile = profileFor(h.name, h, this.doc.songs, this.doc.taste); this.engine.key = '';
+    const fresh = !h.theme && (!h.listening || M.lookUp(h.name)); if (fresh) h.theme = this.profile.auto; // from now on the colors stay
+    const changed = h.variant !== undefined && h.variant !== variant; h.variant = variant; if (fresh && changed) this.remember(); return this.profile;
+  }
   step(t, dt) { const d = this.doc, l = this.live(), rig = d.rig, scene = l.hold >= 0 ? l.hold : d.active, m = M.follow(this.music, t - (this.musicAt || 0));
     const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
     if (l.pulse) pulseFx(fx, m.beat, rig, d);
