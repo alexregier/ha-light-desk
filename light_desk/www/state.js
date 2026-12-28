@@ -1,0 +1,60 @@
+/* Shared settings of the light desk. The page uses the checks, the add-on also runs Desk, which computes the light without any open page. */
+(function (root) {
+const node = typeof module !== 'undefined', E = node ? require('./engine.js') : root.LightEngine, M = node ? require('./music.js') : root.Music;
+const { SCENES, MOVES, DIMMER, GOBOS, CHARACTER, TRAITS, makeLook, clamp } = E, COLOR_MODES = Object.keys(E.COLORS), { isHex } = E, isObject = x => !!x && typeof x === 'object' && !Array.isArray(x), num = (v, a, b, f) => Number.isFinite(v) ? clamp(v, a, b) : f;
+
+/* Accept known values only */
+function sanitizeFx(s) { const speed = (v, f) => [.25, .5, 1, 2].includes(+v) ? +v : f, n = (v, hi, f = null) => num(v, 0, hi, f), old = Number.isFinite(s.size) && s.size < 1 ? s.size : null; // older presets had one speed and one size
+  const g = x => ({ speed: speed(x?.speed, speed(s.tempo, 1)), dimmerSpeed: speed(x?.dimmerSpeed, 1), size: n(x?.size, 1.5, old), spread: n(x?.spread, 1.5, old), offset: n(x?.offset, 1), depth: n(x?.depth, 1), dimmerOffset: n(x?.dimmerOffset, 1) }); return { spot: g(s.fx?.spot), beam: g(s.fx?.beam), colorSpeed: speed(s.fx?.colorSpeed, 1) }; }
+const sanitizeScene = (s, i) => { const d = SCENES[i], w = (v, l, f) => l.includes(v) ? v : f, z = (v, a, b, f) => Number.isFinite(+v) ? clamp(+v, a, b) : f, c = (v, f) => isHex(v) ? v : f; s = s || d;
+  return makeLook(d.id, String(s.name || d.name).slice(0, 22), { colors: [c(s.colors?.[0], d.colors[0]), c(s.colors?.[1], d.colors[1])], color: w(s.color, COLOR_MODES, d.color), movement: w(s.movement, Object.keys(MOVES), d.movement), dimmer: w(s.dimmer, Object.keys(DIMMER), d.dimmer), beam: w(s.beam, Object.keys(DIMMER), d.beam), beamMovement: w(s.beamMovement, Object.keys(MOVES), d.beamMovement), twoTone: !!s.twoTone, gobo: w(s.gobo, GOBOS, d.gobo), zoom: z(s.zoom, .04, 1, .3), brightness: z(s.brightness, .05, 1, 1), fx: sanitizeFx(s) }); };
+const cleanChar = c => isObject(c) ? Object.fromEntries(Object.keys(CHARACTER).filter(k => Number.isFinite(c[k])).map(k => [k, clamp(c[k])])) : null;
+const cleanChoice = o => { const w = isObject(o) ? { ...o } : {}; if (!(Array.isArray(w.custom) && w.custom.length === 3 && w.custom.every(c => isHex(c)))) w.custom = null; w.character = cleanChar(w.character); return w; };
+const cleanTaste = o => { const t = {}; for (const [k, v] of Object.entries(isObject(o) ? o : {})) { const [a, b] = k.split(':'); if (TRAITS[a]?.[b] && Number.isFinite(v)) t[k] = clamp(v, -3, 3); } return t; };
+const noOverrides = () => ({ spot: {}, beam: {}, color: null, colors: null, palette: '', colorSpeed: null });
+const cleanOverrides = o => { const r = noOverrides(), one = (v, l) => l.includes(v), sp = [.25, .5, 1, 2]; if (!isObject(o)) return r;
+  for (const g of ['spot', 'beam']) { const s = o[g] || {}, t = r[g]; if (one(s.movement, Object.keys(MOVES))) t.movement = s.movement; if (one(s.dimmer, Object.keys(DIMMER))) t.dimmer = s.dimmer; if (g === 'spot' && one(s.gobo, GOBOS)) t.gobo = s.gobo; for (const k of ['speed', 'dimmerSpeed']) if (one(s[k], sp)) t[k] = s[k]; for (const [k, hi] of [['size', 1.5], ['spread', 1.5], ['offset', 1], ['depth', 1], ['dimmerOffset', 1]]) if (Number.isFinite(s[k])) t[k] = clamp(s[k], 0, hi); }
+  if (one(o.color, COLOR_MODES)) r.color = o.color; if (one(o.colorSpeed, sp)) r.colorSpeed = o.colorSpeed; if (Array.isArray(o.colors) && o.colors.length === 2 && o.colors.every(c => isHex(c))) { r.colors = [...o.colors]; r.palette = String(o.palette || '').slice(0, 30); } return r; };
+/* One entry per shared setting: turns anything into a valid value. null = not usable, keep what is there */
+const FIELDS = {
+  scenes: v => SCENES.map((_, i) => sanitizeScene(Array.isArray(v) ? v[i] : null, i)), rig: v => { try { const r = E.sanitizeRig(v); return r.fixtures.length ? r : null; } catch (e) { return null; } },
+  songs: v => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(x => isObject(x[1])).slice(-400).map(([k, o]) => { const w = cleanChoice(o); return [k.slice(0, 200), { theme: String(w.theme || '').slice(0, 30), custom: w.custom, variant: w.variant | 0, character: w.character }]; })), taste: cleanTaste, overrides: cleanOverrides,
+  area: v => Object.fromEntries(['spot', 'beam'].map(g => [g, Object.fromEntries(['x', 'y', 'b', 'h'].map(k => [k, num(v?.[g]?.[k], k < 'l' ? 0 : -1, 1, E.AREA[g][k])]))])), limits: v => ({ spot: num(v?.spot, 0, 1, 1), beam: num(v?.beam, 0, 1, 1) }),
+  intensity: v => num(v, 0, 100, 70), offset: v => num(v, -300, 300, 0), ownColors: v => Array.isArray(v) && v.length === 2 && v.every(c => isHex(c)) ? [...v] : ['#ff2030', '#2040ff'],
+  strobeOk: v => v === true, latch: v => v === true, auto: v => v !== false, blackout: v => v === true, active: v => Number.isInteger(v) && v >= 0 && v < SCENES.length ? v : -1,
+};
+const defaults = (saved = {}) => Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f(TEMPORARY.includes(k) ? undefined : saved?.[k]) ?? JSON.parse(JSON.stringify(E.RIG))]));
+const TEMPORARY = ['blackout', 'active']; // not kept over a restart
+/* While aiming: one white beam, everything else dark. Blackout and brightness limits still apply. */
+const aimFx = (fx, pos, i, jog, p, { blackout, limits }) => { const white = p.colorwheel.findIndex(c => !c.color2 && c.color.toLowerCase() === '#ffffff'); pos[i] = { ...jog };
+  fx.forEach((f, j) => { f.strobe = f.blind = 0; f.dim = j === i && !blackout ? Math.min(.7, limits[f.kind === 'spot' ? 'spot' : 'beam']) : 0; if (j === i) { f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; if (f.wheel >= 0) f.wheel = Math.max(0, white); f.prism = false; } }); };
+/* A running automatic look as a preset. Size and speed of the look and of live effects become one value. */
+const lookToScene = (l, name, i) => { const fx = l.fx || {}, group = g => ({ ...fx[g], speed: fx[g]?.speed || l.tempo, dimmerSpeed: fx[g]?.dimmerSpeed || l.dimmerTempo || 1, size: (fx[g]?.size ?? 1) * l.size, spread: (fx[g]?.spread ?? 1) * l.size });
+  return sanitizeScene({ ...l, name, size: 1, tempo: 1, brightness: Math.max(.6, l.brightness), fx: { spot: group('spot'), beam: group('beam'), colorSpeed: fx.colorSpeed || 1 } }, i); };
+/* The light profile of a song. heard = { bpm, character } measured while it plays; the song library knows better. */
+const profileFor = (name, heard, songs, taste) => { const k = M.lookUp(name); return E.songProfile(name, cleanChoice(songs[name]), { bpm: k?.bpm || heard?.bpm || 120, character: k?.character || heard?.character }, taste); };
+
+class Desk {
+  constructor(saved = {}) { this.doc = defaults(saved); this.clients = new Map(); this.engine = new E.Engine(); this.solver = new E.Aim.Solver(); this.music = null; this.heard = { name: '' }; this.profile = null; }
+  toSave() { return Object.fromEntries(Object.entries(this.doc).filter(([k]) => !TEMPORARY.includes(k))); }
+  set(patch) { const out = {}; // valid ones are taken, the rest stays as it was
+    for (const [k, v] of Object.entries(isObject(patch) ? patch : {})) if (Object.hasOwn(FIELDS, k)) { const c = FIELDS[k](v); if (c === null) continue; out[k] = this.doc[k] = c; if (k === 'songs' || k === 'taste') this.profile = null; if (k === 'rig') { this.engine.reset(); this.solver.reset(); } } return out; }
+  /* What a page holds down right now. It has to repeat it, so a sleeping phone or lost connection lets go by itself. */
+  setLive(id, l, t) { const a = l?.aim, n = this.doc.rig.fixtures.length; this.clients.set(id, { t, since: this.clients.get(id)?.hold === l?.hold ? this.clients.get(id)?.since : t, hold: FIELDS.active(l?.hold), blinder: !!l?.blinder, strobe: !!l?.strobe, dmx: !!l?.dmx, aim: Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) && a[0] >= 0 && a[0] < n ? [a[0] | 0, clamp(a[1], -360, 360), clamp(a[2], -180, 180)] : null }); }
+  drop(id) { this.clients.delete(id); }
+  expire(t) { let any = false; for (const c of this.clients.values()) if (t - c.t > 5 && (c.hold >= 0 || c.blinder || c.strobe || c.dmx || c.aim)) { Object.assign(c, { hold: -1, blinder: false, strobe: false, dmx: false, aim: null }); any = true; } return any; }
+  live(except) { const l = { hold: -1, blinder: false, strobe: false, aim: null }; let newest = -1; for (const [id, c] of this.clients) { if (id === except) continue; if (c.hold >= 0 && c.since > newest) { newest = c.since; l.hold = c.hold; } l.blinder ||= c.blinder; l.strobe ||= c.strobe; if (c.aim) l.aim = c.aim; } return l; }
+  setMusic(m, t) { if (m.playing && !['beat', 'bpm', 'level', 'beatsIn'].every(k => Number.isFinite(m[k]))) return; this.music = m; this.musicAt = t; this.listen(t); }
+  /* What was measured of the current song. Pages get the same values, so they show the same looks as the lamps.
+     The first measurement comes early, so it is checked twice and only replaced if the song turned out different. */
+  listen(t) { const m = this.music, h = this.heard, name = m.title ? (m.artist ? m.artist + ' - ' : '') + m.title : 'Music Assistant'; if (h.name !== name) { this.heard = { name, since: t, checks: 0, bpm: m.locked ? m.bpm : null, character: null }; this.profile = null; return; }
+    if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
+    if (m.character && t - h.since >= [0, 30, 75, Infinity][h.checks]) { h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; this.profile = null; } } }
+  song() { if (!this.profile) { this.profile = profileFor(this.heard.name, this.heard, this.doc.songs, this.doc.taste); this.engine.key = ''; } return this.profile; }
+  step(t, dt) { const d = this.doc, l = this.live(), rig = d.rig, scene = l.hold >= 0 ? l.hold : d.active, m = M.follow(this.music, t - (this.musicAt || 0));
+    const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
+    if (l.aim && rig.fixtures[l.aim[0]]) aimFx(fx, pos, l.aim[0], { pan: l.aim[1], tilt: l.aim[2] }, E.profileOf(rig, rig.fixtures[l.aim[0]]), d); this.fx = fx; return E.toDmx(fx, rig, pos); }
+}
+const api = { FIELDS, TEMPORARY, defaults, Desk, sanitizeScene, cleanChoice, noOverrides, aimFx, lookToScene, profileFor };
+if (node) module.exports = api; else root.DeskState = api;
+})(typeof window !== 'undefined' ? window : globalThis);

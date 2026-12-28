@@ -1,0 +1,413 @@
+"""Light desk bridge: joins Music Assistant as a silent Sendspin player and feeds the light desk."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import os
+import signal
+import time
+from asyncio.subprocess import PIPE
+from collections import deque
+from dataclasses import replace
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import numpy as np
+from aiohttp import WSMsgType, web
+from aiosendspin.client.client import SendspinClient
+from aiosendspin.client.listener import ClientListener
+from aiosendspin.models.core import DeviceInfo
+from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFormat
+from aiosendspin.models.types import AudioCodec, PlayerCommand, Roles
+from aiosendspin.models.visualizer import ClientHelloVisualizerSupport, VisualizerStatePayload
+from aiosendspin.noise.keys import Identity
+from aiosendspin.noise.trust_store import FileClientPairingStore
+
+from analyzer import Analyzer
+
+log = logging.getLogger("light_desk")
+DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
+VERSION = "0.4.0"  # as in config.yaml
+SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
+WWW = Path(__file__).parent / "www"
+FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
+
+
+def options() -> dict:
+    try:
+        return json.loads((DATA / "options.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def write_safely(path: Path, data: bytes) -> None:
+    """Never leaves half a file, also when the power goes off."""
+    new = path.with_suffix(".new")
+    with new.open("wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    new.chmod(0o600)
+    new.replace(path)
+
+
+def identity() -> Identity:
+    """The same identity after every restart, so Music Assistant recognizes the player."""
+    path = DATA / "identity.key"
+    try:
+        return Identity.from_private_bytes(path.read_bytes())
+    except FileNotFoundError:
+        pass
+    except Exception:
+        log.exception("identity.key is damaged. Music Assistant will see a new player.")
+    new = Identity.generate()
+    write_safely(path, new.private_bytes)
+    return new
+
+
+class Page:
+    """An open page. A slow one gets only the newest music state and never holds up the others."""
+
+    def __init__(self, ws: web.WebSocketResponse) -> None:
+        self.ws, self.queue, self.music, self.news = ws, deque(), "", asyncio.Event()
+
+    def send(self, text: str, music: bool = False) -> None:
+        if music:
+            self.music = text
+        else:
+            self.queue.append(text)
+        self.news.set()
+
+    async def writer(self) -> None:
+        try:
+            while not self.ws.closed and len(self.queue) < 200:
+                await self.news.wait()
+                self.news.clear()
+                while self.queue:
+                    await asyncio.wait_for(self.ws.send_str(self.queue.popleft()), 10)
+                if self.music:
+                    text, self.music = self.music, ""
+                    await asyncio.wait_for(self.ws.send_str(text), 10)
+        except (ConnectionError, TimeoutError, RuntimeError):
+            pass
+        await self.ws.close()  # the page connects again by itself
+
+
+class Bridge:
+    def __init__(self) -> None:
+        self.opt = options()
+        self.name = self.opt.get("player_name") or "Light desk"
+        self.on = not (DATA / "off").exists()
+        self.client: SendspinClient | None = None
+        self.listener: ClientListener | None = None
+        self.analyzer = Analyzer()
+        self.playing = False
+        self.offset = 0.0  # light timing in seconds, set on the page
+        self.song = {"title": "", "artist": ""}
+        self.pending: tuple[float, dict] | None = None
+        self.pages: dict[str, Page] = {}
+        self.count = 0
+        self.engine: asyncio.subprocess.Process | None = None
+        self.wanted = asyncio.Event()  # the light engine should run
+        self.last_use = time.monotonic()
+        self.switching = asyncio.Lock()
+
+    async def start(self) -> None:
+        store = await FileClientPairingStore.open(DATA / "pairing.json")
+        # Guest access: Music Assistant may use this player without a pairing step.
+        await store.store_pairing_config(replace(await store.get_pairing_config(), unpaired_access_enabled=True))
+        me = identity()
+        self.client = c = SendspinClient(
+            identity=me, client_name=self.name, roles=[Roles.PLAYER, Roles.METADATA, Roles.VISUALIZER], pairing_store=store,
+            device_info=DeviceInfo(product_name="Light desk", manufacturer="DIY", software_version=VERSION),
+            player_support=ClientHelloPlayerSupport(supported_formats=FORMATS, buffer_capacity=2_000_000, supported_commands=[]),
+            state_supported_commands=[PlayerCommand.VOLUME, PlayerCommand.MUTE],
+            visualizer_support=ClientHelloVisualizerSupport(buffer_capacity=200_000),
+            visualizer_state=VisualizerStatePayload(types=["beat"], rate_max=10),
+        )
+        c.add_audio_chunk_listener(self.on_audio)
+        c.add_visualizer_listener(self.on_beats)
+        c.add_scheduled_metadata_listener(self.on_metadata)
+        c.add_metadata_listener(self.on_metadata)
+        c.add_stream_start_listener(lambda _m: setattr(self, "playing", True))
+        c.add_stream_end_listener(self.on_end)
+        c.add_stream_clear_listener(self.on_clear)
+        c.add_disconnect_listener(self.stopped)
+        c.add_server_command_listener(self.on_command)
+
+        async def incoming(ws: web.WebSocketResponse) -> None:
+            try:
+                await c.attach_websocket(ws)  # returns when the connection ends
+                log.info("Disconnected")
+            except Exception:  # keep listening whatever a server does
+                log.exception("Connection failed")
+
+        port = int(self.opt.get("sendspin_port") or 8931)
+        self.listener = ClientListener(me.peer_id, incoming, port=port, client_name=self.name, advertise_mdns=os.environ.get("LIGHT_DESK_MDNS", "1") == "1")
+        await self.listener.start()
+        log.info('Waiting for Music Assistant. The player is called "%s".', self.name)
+
+    async def leave(self) -> None:
+        """Off: no player in Music Assistant, so no audio is sent and nothing is analysed."""
+        client, listener, self.client, self.listener = self.client, self.listener, None, None
+        for part in (client and client.disconnect(), listener and listener.stop()):  # the connection first, the listener waits for it
+            if part:
+                try:
+                    await asyncio.wait_for(part, 5)
+                except Exception:
+                    log.exception("Could not leave Music Assistant cleanly")
+        self.stopped()
+
+    async def switch(self, on: bool) -> None:
+        async with self.switching:
+            if on == self.on:
+                return
+            self.on = on
+            log.info("Turned %s", "on" if on else "off")
+            if on:
+                (DATA / "off").unlink(missing_ok=True)
+                self.last_use = time.monotonic()
+                await self.start()
+            else:
+                (DATA / "off").touch()
+                await self.leave()
+            self.update_engine()
+            for page in self.pages.values():
+                page.send(json.dumps({"power": on}))
+
+    # --- from Music Assistant. All times are microseconds on its clock. ---
+    def on_audio(self, ts: int, data: bytes, fmt, _ahead: int) -> None:
+        pcm = fmt.pcm_format
+        x = np.frombuffer(data, "<i2").astype(np.float32).reshape(-1, pcm.channels).mean(1) / 32768
+        if pcm.sample_rate != self.analyzer.sr:
+            self.analyzer = Analyzer(pcm.sample_rate)
+        self.playing = True
+        self.analyzer.push(x, ts / 1e6)
+
+    def on_beats(self, frames) -> None:
+        for f in frames:
+            if f.is_downbeat is not None:
+                self.analyzer.add_beat(f.timestamp_us / 1e6, bool(f.is_downbeat))
+
+    def announce(self, m) -> None:
+        """A title, now or up to 20 seconds early. Position updates repeat it."""
+        song, at = {"title": m.title or "", "artist": m.artist or ""}, m.timestamp / 1e6
+        if song == self.song:
+            if self.pending:  # the announced song is off, the current one goes on
+                self.pending = self.analyzer.next_song = None
+        elif not self.pending or self.pending[1] != song or abs(self.pending[0] - at) > 0.1:
+            self.pending = (at, song)
+            self.analyzer.new_song(at)
+
+    def on_metadata(self, payload) -> None:
+        if payload is not None and payload.metadata is not None:
+            self.announce(payload.metadata)
+
+    def on_clear(self, message) -> None:
+        """Skip or seek. Comes separately for audio and beats."""
+        p = message.payload
+        at = p.from_timestamp / 1e6 if p.from_timestamp is not None else None
+        if p.roles is None or "player" in p.roles:
+            if at is None:
+                self.analyzer.reset()
+            else:
+                self.analyzer.cut(at)
+        else:
+            self.analyzer.cut_beats(at or 0)
+
+    def on_end(self, roles) -> None:
+        if roles is None or "player" in roles:
+            self.stopped()
+
+    def stopped(self) -> None:
+        self.playing, self.pending = False, None
+        self.analyzer.reset()
+
+    def on_command(self, payload) -> None:
+        """Accept volume changes, so the group volume slider works. This player stays silent."""
+        p = payload.player
+        if p is not None and (p.volume is not None or p.mute is not None):
+            self.volume = p.volume if p.volume is not None else getattr(self, "volume", 100)
+            self.muted = p.mute if p.mute is not None else getattr(self, "muted", False)
+            asyncio.get_running_loop().create_task(self.client.send_player_state(volume=self.volume, muted=self.muted))
+
+    # --- to the light desk ---
+    def message(self) -> dict:
+        c = self.client
+        on = bool(c and c.connected)
+        out = {"connected": on, "server": c.server_info.name if on and c.server_info else "", "player": self.name, "playing": on and self.playing}
+        if out["playing"]:
+            now = c.compute_server_time(c.now_us()) / 1e6
+            if self.pending and self.pending[0] <= now:
+                self.song, self.pending = self.pending[1], None
+                log.info("Song: %s - %s", self.song["artist"], self.song["title"])
+            out |= self.analyzer.state(now + self.offset) | {"character": self.analyzer.character(now)}
+        return out | self.song
+
+    def update_engine(self) -> None:
+        """Without music and open pages the light engine goes to sleep after a while and wakes up by itself."""
+        if self.pages or self.playing:
+            self.last_use = time.monotonic()
+        if self.on and time.monotonic() - self.last_use < SLEEP_AFTER:
+            self.wanted.set()
+        elif self.wanted.is_set():
+            self.wanted.clear()
+            log.info("Light engine sleeps")
+            if self.engine and self.engine.returncode is None:
+                self.engine.terminate()
+
+    async def broadcast(self) -> None:
+        while True:
+            await asyncio.sleep(0.05 if self.on and (self.pages or self.playing) else 0.5)
+            self.update_engine()
+            if self.wanted.is_set():
+                text = json.dumps(self.message(), allow_nan=False)
+                self.to_engine(f'{{"music":{text}}}')
+                for page in self.pages.values():
+                    page.send(text, music=True)
+
+    # --- the light engine, a Node.js process that shares its code with the page ---
+    def to_engine(self, line: str) -> None:
+        p = self.engine
+        if not p or p.returncode is not None or p.stdin.is_closing():
+            return
+        if p.stdin.transport.get_write_buffer_size() > 2_000_000:
+            log.error("Light engine hangs")
+            p.kill()
+            return
+        p.stdin.write(line.encode() + b"\n")
+
+    async def run_engine(self) -> None:
+        await self.wanted.wait()
+        self.engine = p = await asyncio.create_subprocess_exec("node", str(Path(__file__).parent / "server.js"), stdin=PIPE, stdout=PIPE, limit=64_000_000)
+        for name in self.pages:
+            self.to_engine(json.dumps({"open": name}))
+        try:
+            while line := await p.stdout.readline():
+                m = json.loads(line)
+                if "offset" in m:
+                    self.offset = m["offset"] / 1000
+                for name in m.get("to", ()):
+                    if name in self.pages:
+                        self.pages[name].send(json.dumps(m["msg"]))
+        finally:
+            await self.stop_engine()
+        if self.wanted.is_set():
+            raise RuntimeError(f"Light engine ended with code {p.returncode}")
+
+    async def stop_engine(self) -> None:
+        """Lets the engine save the settings first."""
+        p = self.engine
+        if p and p.returncode is None:
+            p.terminate()
+            try:
+                await asyncio.wait_for(p.wait(), 5)
+            except TimeoutError:
+                p.kill()
+
+    async def websocket(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=6, max_msg_size=1_000_000)
+        await ws.prepare(request)
+        self.count += 1
+        name, page = f"page{self.count}", Page(ws)
+        self.pages[name] = page
+        writer = asyncio.create_task(page.writer())
+        page.send(json.dumps({"power": self.on}))
+        self.update_engine()
+        self.to_engine(json.dumps({"open": name}))
+        try:
+            async for msg in ws:
+                if msg.type is not WSMsgType.TEXT:
+                    continue
+                try:
+                    m = json.loads(msg.data)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and isinstance(m.get("power"), bool):
+                    await self.switch(m["power"])
+                else:
+                    self.to_engine(json.dumps({"from": name, "msg": m}))
+        finally:
+            del self.pages[name]
+            writer.cancel()
+            self.to_engine(json.dumps({"drop": name}))
+        return ws
+
+
+async def index(_request: web.Request) -> web.Response:
+    page = (WWW / "index.html").read_text().replace('<script src="aim.js">', '<script>window.BRIDGE = true</script><script src="aim.js">')
+    return web.Response(text=page, content_type="text/html")
+
+
+def own_name(host: str) -> bool:
+    """Names that only exist in a home network. Keeps other websites from reaching the desk through a trick with their own domain."""
+    name = host.rsplit(":", 1)[0].strip("[]").lower()
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return "." not in name or name.endswith((".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box"))
+
+
+def build_app(bridge: Bridge) -> web.Application:
+    allowed = {"172.30.32.2", "127.0.0.1", "::1"}  # Home Assistant ingress and this machine
+    lan = bool(bridge.opt.get("lan_access"))
+
+    @web.middleware
+    async def guard(request: web.Request, handler):
+        if request.remote not in allowed:
+            origin = request.headers.get("Origin")
+            if not lan:
+                raise web.HTTPForbidden(text="Open the light desk from the Home Assistant sidebar.")
+            if not own_name(request.host) or (origin and urlsplit(origin).netloc != request.host):
+                raise web.HTTPForbidden(text="Other websites may not control the light.")
+        return await handler(request)
+
+    async def fresh(_request, response) -> None:
+        response.headers["Cache-Control"] = "no-cache"  # page and engine must have the same version after an update
+
+    app = web.Application(middlewares=[guard])
+    app.on_response_prepare.append(fresh)
+    app.router.add_get("/", index)
+    app.router.add_get("/index.html", index)
+    app.router.add_get("/ws", bridge.websocket)
+    app.router.add_static("/", WWW)
+    return app
+
+
+async def forever(job) -> None:
+    """Whatever goes wrong is logged and tried again. The light should not depend on one bad message."""
+    while True:
+        try:
+            await job()
+        except Exception:
+            log.exception("%s failed, trying again", job.__name__)
+            await asyncio.sleep(2)
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    DATA.mkdir(parents=True, exist_ok=True)
+    bridge = Bridge()
+    runner = web.AppRunner(build_app(bridge), access_log=None, shutdown_timeout=2)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("LIGHT_DESK_PORT", "8899"))).start()
+    loop, done = asyncio.get_running_loop(), asyncio.Event()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(s, done.set)
+    if bridge.on:
+        await bridge.start()
+    jobs = [asyncio.create_task(forever(j)) for j in (bridge.run_engine, bridge.broadcast)]
+    await done.wait()
+    await bridge.stop_engine()
+    for job in jobs:
+        job.cancel()
+    await bridge.leave()
+    await runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

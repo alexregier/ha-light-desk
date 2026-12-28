@@ -1,0 +1,34 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install "aiosendspin==14.0.2" "numpy>=2.1,<3" "aiohttp>=3.11,<4"
+      - run: node tests/engine.js && node tests/aim.js
+      - run: python tests/edge.py
+      - run: python tests/power.py
+  image:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm] # the second one is like a Raspberry Pi
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t light_desk light_desk
+      - name: Start it and open the page
+        run: |
+          docker run -d --name desk --network host light_desk
+          sleep 8
+          docker logs desk
+          docker logs desk 2>&1 | grep -q "Light engine ready"
+          curl -sf http://127.0.0.1:8899/ | grep -q BRIDGE
+          docker stop -t 10 desk
+          test "$(docker inspect desk --format '{{.State.ExitCode}}')" = 0

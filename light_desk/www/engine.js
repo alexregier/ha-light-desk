@@ -1,0 +1,307 @@
+/* Light engine. No DOM, no audio: runs in the browser and unchanged in Node.
+   Input: music state m { beat, bpm, level, section, nth, beatsIn, len, next, nextIn }
+     section/next = 'calm' | 'build' | 'drop' | 'outro'; nth = how many parts of this kind came before; nextIn in beats or Infinity
+   A new source (such as Music Assistant) only has to deliver this object and a song key.
+   rig = { profiles: [Profile], fixtures: [{ profile, address, ... }] }  Output: one state per fixture, plus toDmx(). */
+(function (root) {
+const Aim = typeof module !== 'undefined' ? require('./aim.js') : root.Aim;
+const TAU = Math.PI * 2, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, k) => a + (b - a) * k;
+const frac = x => x - Math.floor(x), mod = (a, n) => ((a % n) + n) % n;
+const hash = n => { let x = Math.imul(n + 77, 2654435761) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0; return (x ^ (x >>> 13)) >>> 0; };
+const hashS = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0; return hash(h); };
+const rng = seed => { let n = seed >>> 0; return () => hash(n++) / 4294967296; };
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+
+// Each theme: main color, counter color, accent
+const THEMES = [
+  ['Ember', '#ff2a10', '#ffb347', '#fff0dc'], ['Ocean', '#0a50ff', '#00d0c8', '#e6fbff'], ['Neon night', '#ff1f8f', '#2a50ff', '#ffffff'],
+  ['Carnival', '#ff3020', '#ffd000', '#0a60ff'], ['Forest', '#10b840', '#ffd890', '#00a890'], ['Ice', '#8fd8ff', '#ffffff', '#2050ff'],
+  ['Cherry', '#e00030', '#ff70a0', '#ffffff'], ['Lagoon', '#00c0b0', '#ff7a20', '#fff2d8'], ['Dusk', '#ff6a20', '#8030e0', '#ffc890'],
+  ['Acid', '#90f000', '#00b0ff', '#ffffff'], ['Rose', '#ff8090', '#ffe0d0', '#c02060'], ['Midnight', '#1020ff', '#a040ff', '#c0d8ff'],
+  ['Amber', '#ff9000', '#ffe2a8', '#e02010'], ['Blood moon', '#d00000', '#ffffff', '#ff5010'], ['Aurora', '#00e080', '#3060ff', '#d040ff'], ['White', '#ffffff', '#ffe8c8', '#c8e0ff'],
+];
+
+// s = place in the room (-1 left, 1 right), b = beats times speed. Returns sideways swing and depth from -1 to 1.
+const noise1 = (a, b) => hash(Math.floor(a) * 97 + Math.round(b * 40)) / 2147483648 - 1;
+const side = s => s < 0 ? -1 : 1;
+/* o (optional): size = range of the motion, spread = distance between the fixtures (1 = as designed),
+   offset = how far the fixtures run apart in time, 0 = together, 1 = one full round spread over the row */
+const OFFSET = { circle: .5, eight: .32, wave: .95, breathe: .45 }; // built in, all others 0
+const NEUTRAL = { size: 1, spread: 1 }, phase = (v, s, o) => s * Math.PI * (o.offset ?? OFFSET[v] ?? 0);
+const MOVES = {
+  still:  (s, b, o = NEUTRAL) => [s * .55 * o.spread, 0],
+  center: (s, b, o = NEUTRAL) => [-s * .75 * o.spread, .1],
+  fan:    (s, b, o = NEUTRAL) => [s * (.12 + .88 * o.size * (.5 - .5 * Math.cos(TAU * b / 16 + phase('fan', s, o)))), .25],
+  circle: (s, b, o = NEUTRAL) => { const a = Math.PI * (1 - Math.cos(TAU * b / 24)) + phase('circle', s, o); return [s * .35 * o.spread + .45 * o.size * Math.cos(a), .6 * o.size * Math.sin(a)]; }, // one turn there, one back, pan cannot turn forever
+  eight:  (s, b, o = NEUTRAL) => { const p = phase('eight', s, o); return [s * .3 * o.spread + .55 * o.size * Math.sin(TAU * b / 16 + p), .5 * o.size * Math.sin(TAU * b / 8 + 2 * p)]; },
+  wave:   (s, b, o = NEUTRAL) => { const a = Math.sin(TAU * b / 8 + phase('wave', s, o)) * o.size; return [s * .5 * o.spread + .3 * a, .7 * a]; },
+  cross:  (s, b, o = NEUTRAL) => [-s * .9 * o.size * Math.cos(TAU * b / 16 + phase('cross', s, o)), .35],
+  sweep:  (s, b, o = NEUTRAL) => [.75 * o.size * Math.sin(TAU * b / 16 + phase('sweep', s, o)), .15],
+  mirror: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('mirror', s, o); return [side(s) * (.45 * o.spread + .4 * o.size * Math.sin(a)), .4 * o.size * Math.cos(a)]; },
+  steps:  (s, b, o = NEUTRAL) => { const k = Math.floor(b / 2 + phase('steps', s, o) / TAU * 4); return [[-.7, .1, .7, -.2][mod(k, 4)] * side(s) * o.size + s * .2 * o.spread, [.5, -.4][mod(k, 2)] * o.size]; },
+  random: (s, b, o = NEUTRAL) => [noise1(b / 4, s) * o.size, noise1(b / 4 + 500, s) * .7 * o.size],
+};
+/* Color effects: 0 = color 1, 1 = color 2, or { hue } for the rainbow. i of n = place in the row, k of m = place in its group.
+   Spots have a color wheel, so they only switch every few beats, while the washes blend smoothly. */
+const COLORS = {
+  single:    () => 0,
+  split:     x => x.wash,
+  alternate: x => mod(x.k, 2) ^ mod(Math.floor(x.b / 4), 2),
+  bar:       x => mod(Math.floor(x.b / 4) + x.wash, 2),
+  gradient:  x => x.n > 1 ? x.i / (x.n - 1) : 0,
+  blend:     x => .5 - .5 * Math.cos(TAU * (x.b / 16 + x.i / x.n)),
+  chase:     x => x.wash && x.k === mod(Math.floor(x.b), x.m) ? 1 : 0,
+  beat:      x => x.wash ? Math.exp(-3 * frac(x.b)) : 0,
+  rainbow:   x => ({ hue: frac((x.wash ? x.b : Math.floor(x.b / 8) * 8) / 32 + x.i / x.n) }),
+};
+const hue = h => [5, 3, 1].map(n => { const k = (n + h * 6) % 6; return 255 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
+const colorAt = (kind, x, c) => { let m = (COLORS[kind] || COLORS.split)(x); if (m.hue !== undefined) return hue(m.hue); if (x.stepped) m = Math.round(m); return c[0].map((v, j) => lerp(v, c[1][j], m)); };
+/* Which settings make a difference for an effect. Unknown effect (automatic): all of them */
+const SETTINGS = { movement: { still: ['spread'], center: ['spread'], fan: ['size', 'offset'], circle: ['size', 'spread', 'offset'], eight: ['size', 'spread', 'offset'], wave: ['size', 'spread', 'offset'], cross: ['size', 'offset'], sweep: ['size', 'offset'], mirror: ['size', 'spread', 'offset'], steps: ['size', 'spread', 'offset'], random: ['size'], '': ['size', 'spread', 'offset'] },
+  dimmer: { full: [], off: [], breathe: ['depth', 'dimmerOffset'], pulse: ['depth', 'dimmerOffset'], double: ['depth', 'dimmerOffset'], '': ['depth', 'dimmerOffset'] } };
+/* Nothing may flash faster than 4.5 times a second unless strobe is allowed: too fast effects run at half or quarter speed */
+const FLASHES = { double: 2, sparkle: 2 }; // per beat, all others 1
+const dimmerSpeed = (kind, x, bpm) => { while (bpm * x * (FLASHES[kind] || 1) > 270) x /= 2; return x; };
+const DIMMER = {
+  full:    () => 1,
+  off:     () => 0,
+  breathe:   (i, n, b, o = OFFSET.breathe) => .4 + .6 * (.5 - .5 * Math.cos(TAU * (b / 8 + i / n * o))),
+  pulse:    (i, n, b, o = 0) => .22 + .78 * Math.exp(-3.2 * frac(b - i / n * o)),
+  double:  (i, n, b, o = 0) => .15 + .85 * Math.exp(-3 * frac(b * 2 - i / n * o)),
+  chase:    (i, n, b) => mod(Math.floor(b), n) === i ? .3 + .7 * Math.exp(-1.6 * frac(b)) : .05,
+  bounce:  (i, n, b) => { const w = Math.max(1, 2 * n - 2), k = mod(Math.floor(b), w); return (k < n ? k : w - k) === i ? 1 : .05; },
+  alternate: (i, n, b) => mod(Math.floor(b) + i, 2) ? .08 : .4 + .6 * Math.exp(-1.8 * frac(b)),
+  pairs:   (i, n, b) => Math.min(i, n - 1 - i) === mod(Math.floor(b / 2), Math.ceil(n / 2)) ? 1 : .1,
+  sparkle: (i, n, b) => hash(Math.floor(b * 2) * 31 + i) % 5 < 2 ? 1 - .7 * frac(b * 2) : .06,
+};
+const GOBOS = ['open', 'bubbles', 'zebra', 'maze', 'swirl', 'burst', 'clover', 'ring'];
+const LABELS = { still: 'Still', center: 'To center', fan: 'Fan', circle: 'Circles', eight: 'Figure eight', wave: 'Wave', cross: 'Cross', sweep: 'Sweep', mirror: 'Mirror', steps: 'Steps', random: 'Random', full: 'Steady', off: 'Off', breathe: 'Breathe', pulse: 'Beat pulse', double: 'Double pulse', chase: 'Chase', bounce: 'Bounce', alternate: 'Alternate', pairs: 'Pairs', sparkle: 'Sparkle', open: 'Open', bubbles: 'Bubbles', zebra: 'Zebra', maze: 'Maze', swirl: 'Swirl', burst: 'Burst', clover: 'Clover', ring: 'Ring', single: 'Color 1 only', split: 'Spots color 1, wash color 2', bar: 'Swap every bar', blend: 'Blend' };
+
+/* A look drives two groups: spots (movement, dimmer, gobo, twoTone) and the wash or beam group (beamMovement, beam = its dimmer). */
+const L = (id, name, o) => ({ id, name, color: 'split', movement: 'still', dimmer: 'full', gobo: 'open', zoom: .3, beamMovement: 'still', beam: 'off', tempo: 1, size: 1, brightness: 1, twoTone: false, ...o });
+const SCENES = [
+  L('s1', 'Sunrise', { colors: ['#ff7a10', '#ff5a18'], movement: 'fan', dimmer: 'breathe', gobo: 'burst', beamMovement: 'fan', beam: 'full', tempo: .5, brightness: .8 }),
+  L('s2', 'White cage', { colors: ['#ffffff', '#ffffff'], dimmer: 'full', beam: 'off' }),
+  L('s3', 'Deep sea', { colors: ['#40c8ff', '#0830ff'], movement: 'eight', gobo: 'bubbles', beamMovement: 'sweep', beam: 'breathe', tempo: .5, brightness: .8 }),
+  L('s4', 'Heartbeat', { colors: ['#ff1010', '#e81010'], color: 'single', dimmer: 'pulse', beamMovement: 'still', beam: 'pulse', tempo: .5 }),
+  L('s5', 'Searchlight', { colors: ['#ffffff', '#1030ff'], movement: 'circle', dimmer: 'full', beamMovement: 'center', beam: 'breathe', tempo: .5 }),
+  L('s6', 'Scissors', { colors: ['#ffffff', '#ff1010'], movement: 'cross', dimmer: 'full', beamMovement: 'still', beam: 'pulse' }),
+  L('s7', 'Whirlwind', { colors: ['#ff30a0', '#3040ff'], movement: 'wave', gobo: 'swirl', twoTone: true, dimmer: 'full', beamMovement: 'wave', beam: 'chase' }),
+  L('s8', 'Finale', { colors: ['#ffe020', '#ffffff'], movement: 'fan', tempo: 2, dimmer: 'full', beamMovement: 'fan', beam: 'pulse' }),
+];
+
+/* Song character: six values from 0 to 1. The first four match what services such as ReccoBeats deliver. */
+const CHARACTER = {
+  energy: ['Energy', 'calm', 'powerful'], valence: ['Mood', 'sad or dark', 'happy or bright'], danceability: ['Groove', 'free', 'danceable'],
+  acousticness: ['Acoustic', 'electronic', 'acoustic'], hardness: ['Hardness', 'soft', 'hard'], dynamics: ['Contrast', 'even', 'quiet to huge'],
+};
+const char = (energy, valence, danceability, acousticness, hardness, dynamics) => ({ energy, valence, danceability, acousticness, hardness, dynamics });
+const PRESETS = {
+  ballad: ['Sad ballad', char(.2, .12, .3, .75, .1, .5)], acoustic: ['Acoustic', char(.35, .6, .5, .9, .1, .3)], pop: ['Pop', char(.65, .7, .7, .15, .35, .45)], funk: ['Happy funk', char(.7, .95, .9, .2, .25, .25)],
+  hiphop: ['Hip-hop', char(.6, .4, .85, .1, .65, .3)], house: ['House', char(.75, .65, .85, .05, .45, .5)], techno: ['Hard techno', char(.95, .2, .75, 0, .95, .3)], trance: ['Epic trance', char(.85, .55, .55, .03, .4, .95)],
+  dnb: ['Drum and bass', char(.95, .4, .6, .03, .8, .6)], metal: ['Metal', char(.97, .2, .3, .02, 1, .5)],
+};
+/* Traits of every building block: [energy, edge, playful, grand], each 0 to 1. */
+const TRAITS = {
+  movement: { still: [.05, .35, 0, .2], center: [.2, .4, 0, .4], fan: [.5, .2, .1, .95], circle: [.6, .15, .4, .6], eight: [.3, 0, .4, .4], wave: [.55, .1, .55, .7], cross: [.85, .75, .2, .6], sweep: [.2, .1, .05, .5], mirror: [.65, .3, .6, .4], steps: [.85, .95, .45, .15], random: [.95, .7, .95, .1] },
+  dimmer: { full: [.65, .3, 0, .95], off: [0, .1, 0, 0], breathe: [.12, 0, .1, .5], pulse: [.7, .45, .3, .4], double: [1, .9, .3, .2], chase: [.7, .35, .75, .3], bounce: [.6, .2, .95, .2], alternate: [.85, .75, .5, .15], pairs: [.35, .1, .55, .2], sparkle: [.75, .4, 1, .3] },
+  gobo: { open: [.7, .5, .05, .8], bubbles: [.3, 0, .6, .3], zebra: [.55, .7, .25, .2], maze: [.75, 1, .2, .1], swirl: [.7, .3, .9, .5], burst: [.55, .15, .35, .95], clover: [.25, 0, .8, .2], ring: [.35, .15, .4, .4] },
+  // Themes: [energy, edge, happy, warm]
+  theme: { Ember: [.7, .5, .6, 1], Ocean: [.45, .15, .4, .1], 'Neon night': [.85, .5, .6, .4], Carnival: [.8, .15, 1, .8], Forest: [.25, 0, .6, .5], Ice: [.35, .35, .25, 0], Cherry: [.6, .3, .7, .7], Lagoon: [.6, .1, .9, .6], Dusk: [.3, .1, .3, .7], Acid: [.95, .75, .65, .3], Rose: [.2, 0, .65, .8], Midnight: [.35, .25, .1, .15], Amber: [.25, 0, .65, 1], 'Blood moon': [.9, 1, .1, .7], Aurora: [.7, .15, .5, .25], White: [.75, .9, .25, .4] },
+};
+const WEIGHTS = { movement: [1.3, .9, .7, .6], dimmer: [1.6, .9, .7, .5], gobo: [.7, 1, .8, .6], theme: [.7, .9, 1.3, .5] };
+const SECTION_ENERGY = { calm: e => .5 * e, build: e => .15 + .65 * e, drop: e => Math.min(1, .1 + .95 * e), outro: e => .35 * e };
+
+/* Light profile of a song. Every choice is scored against the character; chance only picks between equally fitting options.
+   choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character? }
+   taste = { 'movement:fan': -3 to 3, ... } learned from ratings. */
+function songProfile(key, choice = {}, features = {}, taste = {}) {
+  const v = choice.variant | 0, r = rng(hashS(key + '#' + v)), bpm = features.bpm || 120;
+  const known = o => Object.fromEntries(Object.entries(o || {}).filter(x => Number.isFinite(x[1]))), c = { ...PRESETS.pop[1], ...known(features.character), ...known(choice.character) }, soft = c.acousticness;
+  const edge = clamp(c.hardness * (1.1 - .3 * c.valence) - .25 * soft), playful = clamp(c.danceability * (.15 + .95 * c.valence) - .35 * edge), grand = clamp(.25 + .75 * c.dynamics - .3 * edge);
+  const rate = (kind, name, target) => -TRAITS[kind][name].reduce((a, t, i) => a + WEIGHTS[kind][i] * (t - target[i]) ** 2, 0) + .07 * (taste[kind + ':' + name] || 0);
+  const choose = (kind, target, names, used = []) => { const l = names.map(n => [n, rate(kind, n, target) - (used.includes(n) ? .22 : 0)]).sort((a, b) => b[1] - a[1]), top = l.filter(x => x[1] > l[0][1] - .07).slice(0, 4); return top[Math.floor(r() * top.length)][0]; };
+  const auto = choose('theme', [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], THEMES.map(t => t[0]));
+  const t = choice.custom ? ['Custom colors', ...choice.custom] : THEMES.find(x => x[0] === (choice.theme || auto)) || THEMES[0];
+  const colorful = clamp(.2 + .7 * playful + .25 * c.valence - .5 * edge), behavior = {
+    blinder: c.energy < .45 || soft > .65 ? 0 : clamp((c.energy - .35) * 1.3 + .3 * c.dynamics), dark: c.energy > .5 && c.dynamics > .28, fill: c.energy > .55 && soft < .5,
+    bars: c.hardness > .7 && c.dynamics < .4 ? 16 : playful > .6 || c.energy > .9 ? 4 : c.energy < .4 ? 16 : 8, // how long a look stays
+    fade: lerp(6, 1, c.energy), peak: lerp(.6, 1, clamp(c.energy * 1.2)), reach: lerp(.55, 1, clamp(.6 * c.energy + .5 * grand)),
+  };
+  const looks = {}, all = k => Object.keys(TRAITS[k]);
+  for (const section of ['calm', 'build', 'drop', 'outro']) {
+    const e = SECTION_ENERGY[section](c.energy), k = section === 'drop' ? 1 : section === 'build' ? .8 : .5, target = [e, edge * k, playful * (section === 'outro' ? .5 : 1), section === 'drop' ? grand : .6 * grand], l = looks[section] = [], used = { m: [], d: [], b: [], w: [], g: [] };
+    for (let i = 0; i < (section === 'drop' ? 5 : 3); i++) {
+      // Washes carry the mood: calmer than the spots. Spots stay dark in quiet parts of quiet songs now and then.
+      const low = [e * .75, target[1] * .7, target[2] * .8, target[3]], o = {
+        movement: choose('movement', target, all('movement'), used.m), dimmer: choose('dimmer', target, all('dimmer').filter(x => x !== 'off'), used.d),
+        beamMovement: choose('movement', low, all('movement').filter(x => x !== 'random'), used.b), beam: choose('dimmer', low, all('dimmer').filter(x => x !== 'off'), used.w), gobo: choose('gobo', target, GOBOS, used.g),
+      };
+      if (section === 'calm' && e < .22 && i === 1) o.dimmer = 'off';
+      used.m.push(o.movement); used.d.push(o.dimmer); used.b.push(o.beamMovement); used.w.push(o.beam); used.g.push(o.gobo);
+      const want = lerp(16, 210, e ** 1.5); o.tempo = [.25, .5, 1, 2].filter(x => bpm * x < 235).reduce((a, x) => Math.abs(Math.log(bpm * x / want)) < Math.abs(Math.log(bpm * a / want)) ? x : a);
+      o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * { calm: .6, build: .8, drop: 1, outro: .45 }[section];
+      o.twoTone = playful > .45 && r() < playful - .2;
+      // Never more than two colors at once. Dark, hard and quiet songs often use a single one.
+      const single = r() > colorful + (section === 'drop' ? .35 : 0), main = section === 'drop' && i % 2 ? 2 : 1, pair = single ? [main, main] : section === 'drop' ? [[1, 2], [2, 1], [1, 3], [3, 1], [2, 3]][i] : [[1, 2], [2, 1], [1, 3]][i];
+      o.colors = pair.map(k => t[k]); o.color = pair[0] === pair[1] ? 'single' : e > .6 && r() < playful * .7 ? (r() < .5 ? 'bar' : 'alternate') : grand > .6 && edge < .35 && r() < .6 ? (r() < .5 ? 'blend' : 'gradient') : 'split';
+      l.push(L(section + i, (o.dimmer === 'off' ? 'Wash only, ' + LABELS[o.beamMovement] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo])), o));
+    }
+  }
+  const speed = { .25: 'quarter speed', .5: 'half speed', 1: 'normal speed', 2: 'double speed' }[looks.drop[0].tempo], reasons = [
+    [c.energy < .4 ? 'Low energy' : c.energy < .75 ? 'Medium energy' : 'High energy', `${speed} at the peaks, up to ${Math.round(behavior.peak * 100)}% brightness`],
+    [c.valence < .35 ? 'Dark mood' : c.valence < .65 ? 'Neutral mood' : 'Happy mood', choice.custom || choice.theme ? `would suggest ${auto}, you chose ${t[0]}` : `${t[0]} colors`],
+    [edge > .6 ? 'Hard sound' : edge > .3 ? 'Some punch' : 'Soft sound', edge > .6 ? 'sharp patterns, few colors' : edge > .3 ? 'clear beats, open beams' : 'round patterns and gentle fades'],
+    [playful > .55 ? 'Playful groove' : 'Straight feel', playful > .55 ? 'changing pairs, more colors' : 'regular, clear layouts'],
+    [c.dynamics > .28 ? 'Clear contrast' : 'Little contrast', (behavior.dark ? 'dark moment before the peak' : 'no dark moment') + (behavior.blinder ? `, blinder at ${Math.round(behavior.blinder * 100)}%` : ', no blinder')],
+    ['Looks change', `every ${behavior.bars} bars`],
+  ];
+  return { key, theme: t, auto, character: c, behavior, looks, reasons };
+}
+
+function autopilot(m, intensity, song) {
+  const l = song.looks[m.section] || song.looks.calm, bar = Math.floor(m.beatsIn / 4);
+  const look = { ...l[((m.nth || 0) * (m.section === 'drop' ? 2 : 1) + Math.floor(bar / song.behavior.bars)) % l.length] }, B = song.behavior;
+  look.palette = song.theme[0];
+  let dark = 1, blinder = 0, strobe = 0;
+  if (m.section === 'build') {
+    const k = isFinite(m.len) ? clamp(m.beatsIn / m.len) : .5;
+    look.brightness = B.peak * (.4 + .5 * k); look.zoom = lerp(.6, .25, k); if (k >= .75 && B.fill) look.dimmerTempo = 2;
+    if (B.dark && m.next === 'drop' && m.nextIn <= 1) dark = 0;
+    else if (m.next === 'drop' && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
+  }
+  if (m.section === 'drop') {
+    if (m.beatsIn < 3 && intensity > .3) blinder = B.blinder * Math.exp(-1.6 * m.beatsIn);
+    if (B.fill && bar % 8 === 7 && intensity > .4) { look.dimmer = 'double'; look.beam = 'pulse'; } // small fill before the change
+  }
+  return { look, dark, blinder, strobe, fade: m.section === 'drop' ? .15 : m.section === 'build' ? 1 : B.fade };
+}
+
+/* Fixture profiles. Channel types: */
+const CHANNELS = { pan: 'Pan', panfine: 'Pan fine', tilt: 'Tilt', tiltfine: 'Tilt fine', dimmer: 'Dimmer', dimstrobe: 'Dimmer + Strobe', shutter: 'Shutter / Strobe', red: 'Red', green: 'Green', blue: 'Blue', white: 'White', colorwheel: 'Color wheel', gobo: 'Gobo wheel', goborotate: 'Gobo rotation', zoom: 'Zoom', focus: 'Focus', prism: 'Prism', tempo: 'Pan/Tilt speed', fixed: 'Fixed value' };
+const K = (s) => s.split(' ').map(x => ({ kind: x, value: 0 }));
+const wheel = (twoTone, width, ...l) => [...l.map(([name, color], i) => ({ name, color, color2: '', value: Math.floor(i * width + width / 2) })), ...(twoTone ? l.map(([name, color], i) => { const n = l[(i + 1) % l.length]; return { name: name + ' / ' + n[0], color, color2: n[1], value: Math.floor((i + l.length) * width + width / 2) }; }) : [])];
+const WHEEL_COLORS = [['White', '#ffffff'], ['Red', '#ff1010'], ['Green', '#10d030'], ['Blue', '#1030ff'], ['Yellow', '#ffe020'], ['Orange', '#ff7a10'], ['Light blue', '#40c8ff'], ['Pink', '#ff30a0']];
+const goboWheel = () => ['open', 'bubbles', 'zebra', 'maze', 'swirl', 'burst', 'clover', 'ring'].map((pattern, i) => ({ pattern, value: i * 8 + 4 }));
+const SPOT = { role: 'spot', panRange: 540, tiltRange: 230, swing: 50, beamAngle: 13, dimMin: 0, dimMax: 255 }, WASH = { role: 'wash', panRange: 540, tiltRange: 180, swing: 50, beamAngle: 25, dimMin: 8, dimMax: 134, open: 255, strobeSlow: 135, strobeFast: 239, colorwheel: [], gobos: [] };
+/* Templates from manuals of similar devices. Only the device's own manual or a test shows whether they match. */
+const TEMPLATES = [
+  { id: 'spot', name: 'Spot 80W, 11 channels', ...SPOT, channels: K('pan panfine tilt tiltfine colorwheel gobo shutter dimmer tempo fixed fixed'), open: 252, strobeSlow: 131, strobeFast: 16, colorwheel: wheel(true, 8, ...WHEEL_COLORS), gobos: goboWheel() },
+  { id: 'wash', name: 'Wash 7x15W, 14 channels', ...WASH, channels: K('pan panfine tilt tiltfine tempo dimstrobe red green blue white fixed fixed fixed fixed') },
+  { id: 'spotb', name: 'Spot 80W, 11 ch. alt.', ...SPOT, channels: K('pan panfine tilt tiltfine tempo dimmer shutter colorwheel gobo fixed fixed'), open: 0, strobeSlow: 1, strobeFast: 255, colorwheel: wheel(true, 8, ...WHEEL_COLORS), gobos: goboWheel() },
+  { id: 'spot9', name: 'Spot 80W, 9 channels', ...SPOT, channels: K('pan tilt colorwheel gobo shutter dimmer tempo fixed fixed'), open: 252, strobeSlow: 131, strobeFast: 16, colorwheel: wheel(true, 8, ...WHEEL_COLORS), gobos: goboWheel() },
+  { id: 'wash9', name: 'Wash 7x15W, 9 channels', ...WASH, channels: K('pan tilt dimstrobe red green blue white tempo fixed') },
+];
+const RIG = { v: 1, profiles: JSON.parse(JSON.stringify(TEMPLATES.slice(0, 2))), fixtures: ['spot', 'wash', 'spot', 'wash', 'wash', 'spot', 'wash', 'spot'].map(profile => ({ profile, address: 1, panInvert: false, tiltInvert: false, panZero: 0 })) };
+const groupOf = p => p.role === 'spot' ? 'spot' : 'beam';
+const profileOf = (rig, l) => rig.profiles.find(p => p.id === l.profile) || rig.profiles[0];
+const has = (p, kind) => p.channels.some(k => k.kind === kind);
+const assignAddresses = a => { let n = 1; for (const l of a.fixtures) { l.address = n; n += profileOf(a, l).channels.length; } return a; };
+assignAddresses(RIG);
+function nearestColor(p, c) { // closest color on the wheel, regardless of brightness
+  const nrm = x => { const m = Math.max(...x, 1); return x.map(v => v / m); }, a = nrm(c); let best = 0, d = 9;
+  p.colorwheel.forEach((s, i) => { if (s.color2) return; const b = nrm(rgb(s.color)), q = a.reduce((x, v, j) => x + (v - b[j]) ** 2, 0); if (q < d) { d = q; best = i; } }); return best;
+}
+function nearestTwoTone(p, c, c2) { // two-tone wheel position that holds the main color and comes closest to the second
+  const h = p.colorwheel[nearestColor(p, c)]?.color, z = p.colorwheel[nearestColor(p, c2)]?.color; let best = -1, w = -1;
+  p.colorwheel.forEach((s, i) => { if (!s.color2) return; const x = [s.color, s.color2]; if (!x.includes(h)) return; const q = x.includes(z) && z !== h ? 2 : x.includes('#ffffff') ? 1 : 0; if (q > w) { w = q; best = i; } }); return best;
+}
+
+const AREA = { spot: { x: 0, y: 0, b: 1, h: 1 }, beam: { x: 0, y: 0, b: 1, h: 1 } }; // movement area per group: center (-1 to 1), width and depth (0 to 1)
+function compute(look, m, intensity, rig, area = AREA) {
+  const colorBeat = m.beat * (/chase|beat/.test(look.color) ? dimmerSpeed('pulse', look.fx?.colorSpeed || 1, m.bpm) : look.fx?.colorSpeed || 1), c = look.colors.map(rgb), pr = rig.fixtures.map(l => profileOf(rig, l)), n = pr.length, count = { spot: 0, beam: 0 };
+  pr.forEach(p => count[groupOf(p)]++); const k = { spot: 0, beam: 0 };
+  const wheel = pr.find(p => p.colorwheel.length && has(p, 'colorwheel')); if (look.color === 'single' && wheel) c[0] = rgb(wheel.colorwheel[nearestColor(wheel, c[0])].color); // washes match the wheel
+  const reach = look.size * lerp(.45, 1, intensity), brightness = look.brightness * lerp(.35, 1, intensity) * lerp(.75, 1, m.level);
+  return pr.map((p, i) => {
+    const gr = groupOf(p), spot = gr === 'spot', S = look.fx?.[gr] || {}, [q, t] = MOVES[spot ? look.movement : look.beamMovement](n > 1 ? i / (n - 1) * 2 - 1 : .3, m.beat * (S.speed || look.tempo), { size: S.size ?? 1, spread: S.spread ?? 1, offset: S.offset ?? undefined }), w = spot ? 0 : 1;
+    const place = k[gr]++, dk = spot ? look.dimmer : look.beam, level = 1 - (1 - DIMMER[dk](place, count[gr], m.beat * dimmerSpeed(dk, S.dimmerSpeed || look.dimmerTempo || 1, m.bpm), S.dimmerOffset ?? undefined)) * (dk === 'off' ? 1 : S.depth ?? 1);
+    const hasWheel = has(p, 'colorwheel') && p.colorwheel.length > 0, f = colorAt(look.color, { i, n, k: place, m: count[gr], wash: w, stepped: hasWheel, b: colorBeat }, c);
+    const hb = hasWheel && look.twoTone ? nearestTwoTone(p, f, c[spot ? 1 : 0]) : -1, fr = hb >= 0 ? hb : hasWheel ? nearestColor(p, f) : -1;
+    const g = has(p, 'gobo') && p.gobos.some(x => x.pattern === look.gobo) ? look.gobo : 'open';
+    const F = area[gr];
+    return { kind: p.role, pan: clamp(F.x + q * reach * F.b, -1, 1), tilt: clamp(F.y + t * reach * F.h, -1, 1), dim: level * brightness * (p.role === 'wash' && m.section === 'drop' ? .8 : 1),
+      rgb: hasWheel ? rgb(p.colorwheel[fr].color) : f.slice(), rgb2: hb >= 0 ? rgb(p.colorwheel[fr].color2) : null, wheel: fr, gobo: spot ? g : 'open', spin: has(p, 'goborotate') ? frac(m.beat / 16) : .12, zoom: look.zoom, angle: has(p, 'zoom') ? lerp(p.beamAngle, 45, look.zoom) : p.beamAngle, swing: p.swing, prism: has(p, 'prism') && m.section === 'drop' && look.dimmer === 'full', strobe: 0 };
+  });
+}
+
+class Engine {
+  constructor() { this.reset(); }
+  reset() { this.key = ''; this.fade = 1; this.from = null; this.last = null; this.info = {}; }
+  /* ctl: { auto, scene (look or null), song (songProfile), intensity 0..1, strobeAllowed, blinder, strobe, blackout, area,
+     overrides: { spot: { movement, dimmer, gobo, speed, dimmerSpeed, size, spread, offset, depth, dimmerOffset }, beam: same without gobo, color, colors, palette, colorSpeed }, limits: { spot, beam } } */
+  step(m, dt, ctl, rig = RIG) {
+    if (this.last && this.last.length !== rig.fixtures.length) this.reset();
+    let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
+    if (ctl.scene) { look = ctl.scene; source = 'scene'; }
+    else if (ctl.auto) { x = autopilot(m, ctl.intensity, ctl.song); look = x.look; source = 'auto'; }
+    else { look = L('base', 'Base light', { colors: ['#ffffff', '#ffcf9a'], dimmer: 'off', beam: 'full', brightness: .4 }); source = 'base'; }
+    let ovr = '';
+    if (source !== 'scene' && ctl.overrides) { // live overrides replace single building blocks of the autopilot
+      const U = ctl.overrides, S = U.spot || {}, B = U.beam || {}; look = { ...look };
+      if (S.movement) look.movement = S.movement; if (S.dimmer) look.dimmer = S.dimmer; if (S.gobo) look.gobo = S.gobo;
+      if (B.movement) look.beamMovement = B.movement; if (B.dimmer) look.beam = B.dimmer; look.fx = U;
+      ovr = [S.movement, S.dimmer, S.gobo, B.movement, B.dimmer, U.color, U.colors].join();
+      const plain = look.colors[0] === look.colors[1], T = ctl.song && ctl.song.theme; // one-color looks need a second color to show an effect
+      if (U.colors) { look.colors = U.colors.slice(0, 2); look.palette = U.palette || ''; if (!U.color && plain) look.color = 'split'; } else if (U.color && U.color !== 'single' && plain && T) look.colors = [T[1], T[2]];
+      if (U.color) look.color = U.color;
+    }
+    const key = source + look.id + look.colors.join() + ovr, override = ovr !== this.ovr; this.ovr = ovr;
+    if (key !== this.key) {
+      this.from = this.last; this.key = key; this.fade = this.from ? 0 : 1;
+      this.duration = (override ? .4 : source === 'scene' ? .5 : x.fade || 4) * 60 / m.bpm;
+    }
+    const fresh = compute(look, m, ctl.intensity, rig, ctl.area), prev = this.last;
+    this.fade = clamp(this.fade + dt / (this.duration || .01)); const k = this.fade * this.fade * (3 - 2 * this.fade);
+    fresh.forEach((f, i) => {
+      const v = this.from && this.from[i];
+      if (v && k < 1) { f.dim = lerp(v.dim, f.dim, k); if (f.wheel < 0) f.rgb = f.rgb.map((c, j) => lerp(v.rgb[j], c, k)); f.angle = lerp(v.angle, f.angle, k); f.zoom = lerp(v.zoom, f.zoom, k); }
+      if (prev) { const max = 2.4 * dt; f.pan = prev[i].pan + clamp(f.pan - prev[i].pan, -max, max); f.tilt = prev[i].tilt + clamp(f.tilt - prev[i].tilt, -max, max); // motors are slow
+        f.wheelTime = f.wheel >= 0 && f.wheel !== prev[i].wheel ? .14 : Math.max(0, (prev[i].wheelTime || 0) - dt); }
+    });
+    this.last = fresh.map(f => ({ ...f }));
+    const blind = Math.max(ctl.blinder ? 1 : 0, x.blinder * ctl.intensity), hz = ctl.strobeAllowed ? (ctl.strobe ? 11 : x.strobe) : 0;
+    this.info = { source, look, name: look.name, palette: look.palette || '', blinder: blind };
+    return fresh.map(f => {
+      f.dim *= x.dark; f.strobe = hz; if (hz) f.dim = Math.max(f.dim, .8); if (f.wheelTime > 0) f.dim = 0; // the color wheel turns in the dark
+      f.blind = blind;
+      if (blind > .01) { f.dim = Math.max(f.dim, blind); if (f.wheel < 0) f.rgb = f.rgb.map((c, j) => lerp(c, [255, 236, 205][j], blind * .8)); }
+      if (ctl.blackout) f.dim = 0;
+      const g = ctl.limits ? ctl.limits[f.kind === 'spot' ? 'spot' : 'beam'] : 1; // limit per group, also applies to blinder and strobe
+      f.dim = clamp(f.dim) * clamp(g); return f;
+    });
+  }
+}
+
+const OWN_VALUE = ['fixed', 'focus', 'goborotate']; // channels that keep the value set in the profile
+/* DMX by profile. aim: pan and tilt per fixture in degrees from the middle of the motor range, from Aim.Solver. */
+function toDmx(fx, rig = RIG, aim = new Aim.Solver().step(fx, rig, profileOf, 0)) {
+  const d = new Uint8Array(512), by = x => Math.round(clamp(x) * 255);
+  rig.fixtures.forEach((l, i) => {
+    const f = fx[i], p = profileOf(rig, l); if (!f || l.address + p.channels.length > 513) return; // never send half a fixture
+    const rgbLamp = has(p, 'red') || has(p, 'green') || has(p, 'blue') || has(p, 'white'), P = Math.round(clamp(.5 + aim[i].pan / p.panRange) * 65535), T = Math.round(clamp(.5 + aim[i].tilt / p.tiltRange) * 65535);
+    // The white LED takes over the white part of a color. For the blinder all LEDs light up together.
+    const w = has(p, 'white') ? Math.min(...f.rgb) : 0, [red, green, blue] = f.rgb.map(x => lerp(x - w, x, f.blind || 0)), gobo = p.gobos.find(g => g.pattern === f.gobo) || p.gobos.find(g => g.pattern === 'open');
+    const strobe = f.strobe ? Math.round(lerp(p.strobeSlow, p.strobeFast, clamp(f.strobe / 20))) : 0;
+    const value = { pan: P >> 8, panfine: P & 255, tilt: T >> 8, tiltfine: T & 255, dimmer: by(f.dim), shutter: strobe || p.open, red, green, blue, white: w, colorwheel: f.wheel >= 0 ? p.colorwheel[f.wheel]?.value : 0, gobo: gobo ? gobo.value : 0, zoom: by(f.zoom), prism: f.prism ? 255 : 0, tempo: 0 };
+    // One channel for dimmer and strobe always strobes at full brightness. That is only right if the colors can dim or full brightness is allowed.
+    value.dimstrobe = f.dim <= .002 ? 0 : strobe && (rgbLamp || f.dim > .95) ? strobe : Math.round(lerp(p.dimMin, p.dimMax, f.dim));
+    if (!has(p, 'dimmer')) { if (rgbLamp && (!has(p, 'dimstrobe') || strobe)) for (const x of ['red', 'green', 'blue', 'white']) value[x] *= f.dim; else if (!rgbLamp && !has(p, 'dimstrobe') && f.dim < .05) value.shutter = p.closed; }
+    p.channels.forEach((k, j) => { d[l.address - 1 + j] = Math.round(OWN_VALUE.includes(k.kind) ? k.value : value[k.kind] || 0); });
+  });
+  return d;
+}
+function conflicts(a) {
+  const b = {}, r = []; a.fixtures.forEach((l, i) => { const p = profileOf(a, l), n = p.channels.length; if (!['dimmer', 'dimstrobe', 'shutter', 'red', 'white'].some(k => has(p, k))) r.push(`Fixture ${i + 1} has no channel to turn it dark`); if (l.address + n - 1 > 512) r.push(`Fixture ${i + 1} runs past channel 512 and stays off`); for (let k = l.address; k < l.address + n; k++) { if (b[k] !== undefined) { r.push(`Fixtures ${b[k] + 1} and ${i + 1} overlap from channel ${k}`); break; } } for (let k = l.address; k < l.address + n; k++) b[k] ??= i; }); return r;
+}
+const isHex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+/* Accept imported or saved rig data with valid values only */
+function sanitizeRig(x) {
+  const z = (v, a, b, f) => v !== '' && v !== null && Number.isFinite(+v) ? clamp(+v, a, b) : f, t = (v, f) => String(v || f).slice(0, 24); if (!x || !Array.isArray(x.profiles) || !Array.isArray(x.fixtures) || !x.profiles.length) throw new Error('Not a rig');
+  const profiles = x.profiles.slice(0, 20).map((p, i) => ({ id: t(p.id, 'p' + i), name: t(p.name, 'Fixture'), role: ['beam', 'wash'].includes(p.role) ? p.role : 'spot', dimMin: z(p.dimMin, 0, 255, 0), dimMax: z(p.dimMax, 0, 255, 255), channels: (p.channels || []).slice(0, 40).map(k => ({ kind: CHANNELS[k.kind] ? k.kind : 'fixed', value: Math.round(z(k.value, 0, 255, 0)) })), panRange: z(p.panRange, 90, 720, 540), tiltRange: z(p.tiltRange, 90, 360, 270), swing: z(p.swing, 5, 90, 50), beamAngle: z(p.beamAngle, 1, 60, 10), open: z(p.open, 0, 255, 255), closed: z(p.closed, 0, 255, 0), strobeSlow: z(p.strobeSlow, 0, 255, 10), strobeFast: z(p.strobeFast, 0, 255, 250),
+    colorwheel: (p.colorwheel || []).slice(0, 24).map(s => ({ name: t(s.name, 'Color'), color: isHex(s.color) ? s.color : '#ffffff', color2: isHex(s.color2) ? s.color2 : '', value: Math.round(z(s.value, 0, 255, 0)) })), gobos: (p.gobos || []).slice(0, 24).map(g => ({ pattern: GOBOS.includes(g.pattern) ? g.pattern : 'open', value: Math.round(z(g.value, 0, 255, 0)) })) }));
+  return { v: 1, profiles, fixtures: x.fixtures.slice(0, 32).map(l => ({ profile: profiles.some(p => p.id === t(l.profile, '')) ? t(l.profile, '') : profiles[0].id, address: Math.round(z(l.address, 1, 512, 1)), panInvert: !!l.panInvert, tiltInvert: !!l.tiltInvert, panZero: z(l.panZero, -180, 180, 0), frame: [0, 1, 2, 3].map(i => { const c = l.frame?.[i]; return Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? [clamp(c[0], -360, 360), clamp(c[1], -180, 180)] : null; }) })) };
+}
+const api = { COLORS, colorAt, Aim, OFFSET, SETTINGS, isHex, TEMPLATES, groupOf, Engine, AREA, toDmx, songProfile, sanitizeRig, conflicts, assignAddresses, profileOf, nearestColor, has, rgb, RIG, CHANNELS, LABELS, THEMES, CHARACTER, PRESETS, TRAITS, SCENES, MOVES, DIMMER, GOBOS, clamp, lerp, frac, mod, makeLook: L };
+if (typeof module !== 'undefined') module.exports = api; else root.LightEngine = api;
+})(this);

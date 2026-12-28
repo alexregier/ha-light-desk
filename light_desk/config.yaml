@@ -1,0 +1,24 @@
+name: Light desk
+version: "0.4.0"
+slug: light_desk
+url: https://github.com/alexregier/ha-light-desk
+description: Light show that follows Music Assistant, with a virtual stage. No real lights yet.
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+host_network: true
+ingress: true
+ingress_port: 8899
+panel_icon: mdi:spotlight-beam
+panel_title: Light desk
+options:
+  player_name: Light desk
+  sendspin_port: 8931
+  lan_access: false
+schema:
+  player_name: str
+  sendspin_port: port
+  lan_access: bool

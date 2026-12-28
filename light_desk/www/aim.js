@@ -1,0 +1,63 @@
+/* Aiming: turns a point of the movement frame into pan and tilt of one real moving head.
+   Lamp space: z points straight down, pan 0 swings along x. Angles are degrees from the middle of the motor range.
+   A frame is four corners [pan, tilt] in the order back left, back right, front right, front left.
+   Four corners fix a perspective map from the square -1..1 to beam directions, so tilted or turned lamps need no extra settings. */
+(function (root) {
+'use strict';
+const R = Math.PI / 180, clamp = (x, a, b) => x < a ? a : x > b ? b : x, lerp = (a, b, k) => a + (b - a) * k;
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const direction = (pan, tilt) => [Math.sin(tilt * R) * Math.cos(pan * R), Math.sin(tilt * R) * Math.sin(pan * R), Math.cos(tilt * R)];
+
+/* Corners to a map, or null if they do not form a usable frame (wrong order, almost a line) */
+function makeFrame(corners) {
+  if (!Array.isArray(corners) || corners.length !== 4 || corners.some(c => !c)) return null;
+  const c = corners.map(k => direction(k[0], k[1])), n = cross(c[1], c[2]), det = dot(c[0], n); if (Math.abs(det) < 2e-4) return null;
+  const l0 = dot(c[3], n) / det, l1 = -dot(c[0], cross(c[3], c[2])) / det, l2 = dot(c[0], cross(c[1], c[3])) / det; // l0 c0 - l1 c1 + l2 c2 = c3
+  if ([l0, l1, l2].some(l => !(l > .02 && l < 50))) return null;
+  const a = c[0].map(x => x * l0), b = c[1].map(x => x * l1), d = c[3], e = c[2].map(x => x * l2), X = a.map((x, i) => (b[i] - x) / 2), Y = a.map((x, i) => (d[i] - x) / 2), Z = a.map((x, i) => (x + e[i]) / 2);
+  const D = dot(X, cross(Y, Z)); if (Math.abs(D) < 1e-6) return null;
+  // home: the point of the frame straight below the lamp, every movement starts from here
+  const locate = w => { const q = dot(X, cross(Y, w)) / D; return q > 1e-9 ? [dot(w, cross(Y, Z)) / D / q, dot(X, cross(w, Z)) / D / q] : [9, 9]; };
+  const inside = (pan, tilt) => locate(direction(pan, tilt)).every(x => Math.abs(x) <= 1.0001); let home = locate([0, 0, 1]); const below = inside(0, 0);
+  home = Math.abs(home[0]) < 1.2 && Math.abs(home[1]) < 1.2 ? home.map(h => clamp(h, -.9, .9)) : [0, 0];
+  return { home, below, inside, locate, at: (u, v) => X.map((x, i) => x * u + Y[i] * v + Z[i]) };
+}
+/* Without saved corners: a square below the lamp, from maximum swing, inverts and pan zero */
+function defaultCorners(l, p) {
+  const s = Math.tan(Math.min(p.swing, 80) * R);
+  return [[-s, -s], [s, -s], [s, s], [-s, s]].map(([x, y]) => { const pan = Math.atan2(y, x) / R, back = Math.abs(pan) > 90, z = back ? pan - Math.sign(pan) * 180 : pan, t = Math.atan(Math.hypot(x, y)) / R * (back ? -1 : 1);
+    return [z * (l.panInvert ? -1 : 1) + (l.panZero || 0), clamp(t * (l.tiltInvert ? -1 : 1), -p.tiltRange / 2, p.tiltRange / 2)]; });
+}
+const saved = l => makeFrame(l.frame), frameOf = (l, p) => saved(l) || makeFrame(defaultCorners(l, p));
+
+/* Pan and tilt for a beam direction. Two pan positions half a turn apart reach the same line, so pan takes the nearer one and tilt changes sides.
+   Close to straight down pan hardly matters and is slowed, which avoids sudden turns. */
+function solve(d, prev, p, dt, F) {
+  if (prev && !(Number.isFinite(prev.pan) && Number.isFinite(prev.tilt))) prev = null;
+  const r = Math.hypot(d[0], d[1]), theta = Math.atan2(r, d[2]) / R, most = p.panRange / 2; let pan = prev ? prev.pan : 0;
+  if (r > 1e-9) { const phi = Math.atan2(d[1], d[0]) / R; let best = null, cost = Infinity;
+    for (let k = -5; k <= 5; k++) { const x = phi + k * 180; if (Math.abs(x) > most) continue; const c = Math.abs(x - pan) + .12 * Math.abs(x); if (c < cost) { cost = c; best = x; } }
+    if (best === null) best = clamp(Math.abs(phi) > 90 ? phi - Math.sign(phi) * 180 : phi, -most, most); // small motor range: as close as possible
+    { const max = prev ? 270 * dt * clamp(theta / 8, 0, 1) : Infinity; pan += clamp(best - pan, -max, max); } }
+  let tilt = Math.atan2(d[0] * Math.cos(pan * R) + d[1] * Math.sin(pan * R), d[2]) / R; if (prev) tilt = prev.tilt + clamp(tilt - prev.tilt, -240 * dt, 240 * dt);
+  tilt = clamp(tilt, -p.tiltRange / 2, p.tiltRange / 2);
+  if (F && F.below && !F.inside(pan, tilt)) { let a = 0, b = 1; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (F.inside(pan, tilt * m)) a = m; else b = m; } tilt *= a; } // while pan is still turning, stay in the frame
+  return { pan, tilt };
+}
+class Solver {
+  constructor() { this.reset(); }
+  reset() { this.pos = []; this.frames = null; }
+  /* Beam directions in the virtual room, from the motor angles. A saved frame is shown as the room area, others hang straight. */
+  rays(rig, profileOf, lamps, X, Y) {
+    this.ray = this.ray || []; return this.pos.map((q, i) => { const F = this.frames[i], l = rig.fixtures[i], o = lamps[i], c = F && F.locate(direction(q.pan, q.tilt)); if (c && c[0] < 9) { const s = Math.tan(Math.min(profileOf(rig, l).swing, 80) * R); this.ray[i] = saved(l) ? [c[0] * X - o[0], c[1] * Y - o[1], -o[2]] : [c[0] * s, c[1] * s, -1]; } return this.ray[i] || [0, 0, -1]; });
+  }
+  /* fx: heads with pan and tilt from -1 to 1, 0 is home, -1 and 1 are the edges of the frame */
+  step(fx, rig, profileOf, dt) {
+    if (this.rig !== rig || !this.frames) { this.rig = rig; this.frames = rig.fixtures.map(l => frameOf(l, profileOf(rig, l))); this.pos.length = Math.min(this.pos.length, rig.fixtures.length); }
+    const part = (h, q) => q < 0 ? lerp(h, -1, -q) : lerp(h, 1, q);
+    return this.pos = rig.fixtures.map((l, i) => { const F = this.frames[i], f = fx[i]; return F ? solve(F.at(part(F.home[0], clamp(f.pan, -1, 1)), part(F.home[1], clamp(f.tilt, -1, 1))), this.pos[i], profileOf(rig, l), dt, F) : { pan: 0, tilt: 0 }; });
+  }
+}
+const api = { makeFrame, defaultCorners, frameOf, saved, solve, Solver, direction };
+if (typeof module !== 'undefined') module.exports = api; else root.Aim = api;
+})(typeof window !== 'undefined' ? window : globalThis);
