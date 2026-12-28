@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Everything learned about songs so far is reset once, corrected parts too. Presets, fixtures, colors you chose and ratings stay.
 - Song parts are far calmer and correct themselves: every two seconds everything heard so far is judged again, also what is already over. Parts of a few seconds join their neighbour.
 - Songs that fade into each other no longer spoil the end and the start. The length of the overlap is found out by itself.
 - A build is only where the sound really rises. Rock that jumps into its chorus has none.

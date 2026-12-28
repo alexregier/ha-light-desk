@@ -4,6 +4,7 @@ import asyncio,aiohttp,json,os,shutil,signal,subprocess,sys,time
 D=pathlib.Path('/tmp/test_learn');shutil.rmtree(D,ignore_errors=True);D.mkdir();(D/'options.json').write_text('{"sendspin_port":8943,"online_lyrics":false,"online_mood":false}')
 exec(open(ROOT/'tests/sim.py').read().split('async def main')[0])
 BPM=150;PARTS=[('calm',5),('build',7),('drop',8)];pcm,truth=song(BPM,PARTS,1);LEN=len(pcm)/SR;LEAD=3
+(D/'songs').mkdir();(D/'songs'/'x.song').write_text('{}')
 env={**os.environ,'LIGHT_DESK_PORT':'8843','LIGHT_DESK_MDNS':'0','LIGHT_DESK_DATA':str(D),'PYTHONDONTWRITEBYTECODE':'1'};log=open(D/'log','w')
 P=subprocess.Popen([sys.executable,str(ROOT/'light_desk/bridge.py')],env=env,stdout=log,stderr=log);time.sleep(4);fail=0
 def ok(n,c,x=''):
@@ -35,8 +36,8 @@ async def main():
         step=[y['nextIn'] is not None and x['next']==y['next'] and y['nextIn']-x['nextIn']>1 for x,y in zip(b,b[1:]) if x['nextIn'] is not None];ok('countdown does not jump back',sum(step)<=2,sum(step))
         t=asyncio.create_task(play());await asyncio.sleep(9);await ws.send_json({'parts':{'title':'Lied','artist':'Band','parts':[[0,'drop'],[14,'calm']],'upto':0}});await asyncio.sleep(1);ok('change by hand counts at once',got[-1]['section']=='drop' and maps[-1]['mine'],got[-1]['section'])
         await ws.send_json({'parts':{'title':'Lied','artist':'Band','parts':[[0,'nonsense']],'upto':0}});await ws.send_json({'parts':{'title':'Other','artist':'Band','parts':None}});await ws.send_json({'parts':'x'});await asyncio.sleep(1);ok('nonsense changes nothing',maps[-1]['mine'] and got[-1]['section']=='drop');c3=await t
-        await ws.send_json({'one':True});ok('kept on disk',any(json.loads(f.read_text())['mine']==[[0,'drop'],[14,'calm']] for f in (D/'songs').glob('*.song')));r.cancel()
-        t=asyncio.create_task(play());r=asyncio.create_task(read());await asyncio.sleep(8);await ws.send_json({'forget':{'title':'Other','artist':'Band'}});await asyncio.sleep(.5);ok('only the current song can be forgotten',maps[-1]['mine']);await ws.send_json({'forget':{'title':'Lied','artist':'Band'}});await asyncio.sleep(1);m=maps[-1];ok('song is forgotten',not m['mine'] and not m['complete'] and m['plays']==0 and 'drop' not in [p[1] for p in m['parts']] and not list((D/'songs').glob('*.song')),m);await t;r.cancel()
+        ok('old notes are set aside',(D/'songs-before-0.6'/'x.song').exists() and not (D/'songs').exists());await ws.send_json({'one':True});ok('kept on disk',any(json.loads(f.read_text())['mine']==[[0,'drop'],[14,'calm']] for f in (D/'learned').glob('*.song')));r.cancel()
+        t=asyncio.create_task(play());r=asyncio.create_task(read());await asyncio.sleep(8);await ws.send_json({'forget':{'title':'Other','artist':'Band'}});await asyncio.sleep(.5);ok('only the current song can be forgotten',maps[-1]['mine']);await ws.send_json({'forget':{'title':'Lied','artist':'Band'}});await asyncio.sleep(1);m=maps[-1];ok('song is forgotten',not m['mine'] and not m['complete'] and m['plays']==0 and 'drop' not in [p[1] for p in m['parts']] and not list((D/'learned').glob('*.song')),m);await t;r.cancel()
     await srv.close()
 try:asyncio.run(main())
 finally:P.send_signal(signal.SIGTERM);print('ended with',P.wait(15));bad=[l for l in open(D/'log') if 'ERROR' in l or 'Error' in l or 'Traceback' in l];print(*bad);fail+=bool(bad)

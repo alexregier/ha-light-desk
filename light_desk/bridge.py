@@ -114,7 +114,11 @@ class Bridge:
         self.pending: tuple[float, dict] | None = None
         self.progress: dict = {}  # where the announced song will be, comes with its title
         self.slow = ThreadPoolExecutor(1)  # judging a long song takes a while on a small computer
-        self.ear = Listener(Library(DATA / "songs", write_safely), self.slow.submit)
+        old = DATA / "songs"  # notes from before 0.6.0, found with a method that made too many parts
+        if old.exists() and not (DATA / "songs-before-0.6").exists():
+            old.rename(DATA / "songs-before-0.6")
+            log.info("Songs are learned again from now on")
+        self.ear = Listener(Library(DATA / "learned", write_safely), self.slow.submit)
         self.online = self.opt.get("online_lyrics", True) is not False
         self.asking: asyncio.Task | None = None
         self.moody = self.opt.get("online_mood", True) is not False
