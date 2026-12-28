@@ -25,7 +25,9 @@ It needs a 64-bit system (Raspberry Pi 4 or 5 recommended).
 
 ## Room limits
 
-Under Setup, Limits, save four corners for each lamp: back left, back right, front right, front left. The beam then stays inside that area, however the lamp is mounted. Back is the wall behind the lamps, front is the audience. Front corners may be on a wall or point up. To save time, set one lamp, copy its limits to the others, then pick each one and move its "Whole area" until the beams meet. "Show other fixtures" lights the same corner with all of them. "Movement area" under Effects narrows it live.
+Under Setup, Limits, every lamp has an area with four corners, drawn as seen from above: the wall behind the lamps at the top, the audience at the bottom. Drag the corners, the light follows. The beam then stays inside. Beyond the dashed circle it points up.
+
+First tap corner 1. If the light does not go to the back left, the lamp hangs turned or mirrored: use "Turn 90°" or "Mirror" until it does. To save time, set one lamp, copy its area to the others, then pick each one and move its "Whole area" until the beams meet. "Show other fixtures" lights the same corner with all of them. "Movement area" under Effects narrows it live.
 
 ## Song parts
 
