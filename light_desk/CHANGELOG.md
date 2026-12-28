@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Characters to choose from: indie, rock and punk. The left end of "Acoustic" is now called "amplified", because electric guitars belong there too.
+- More color themes to choose from for songs whose mood is known.
+
 ## 0.6.0
 
 - Everything learned about songs so far is reset once, corrected parts too. Presets, fixtures, colors you chose and ratings stay.

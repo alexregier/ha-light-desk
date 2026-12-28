@@ -99,11 +99,12 @@ const SCENES = [
 /* Song character: six values from 0 to 1. The first four match what services such as ReccoBeats deliver. */
 const CHARACTER = {
   energy: ['Energy', 'calm', 'powerful'], valence: ['Mood', 'sad or dark', 'happy or bright'], danceability: ['Groove', 'free', 'danceable'],
-  acousticness: ['Acoustic', 'electronic', 'acoustic'], hardness: ['Hardness', 'soft', 'hard'], dynamics: ['Contrast', 'even', 'quiet to huge'],
+  acousticness: ['Acoustic', 'amplified', 'acoustic'], hardness: ['Hardness', 'soft', 'hard'], dynamics: ['Contrast', 'even', 'quiet to huge'],
 };
 const char = (energy, valence, danceability, acousticness, hardness, dynamics) => ({ energy, valence, danceability, acousticness, hardness, dynamics });
 const PRESETS = {
   ballad: ['Sad ballad', char(.2, .12, .3, .75, .1, .5)], acoustic: ['Acoustic', char(.35, .6, .5, .9, .1, .3)], pop: ['Pop', char(.65, .7, .7, .15, .35, .45)], funk: ['Happy funk', char(.7, .95, .9, .2, .25, .25)],
+  indie: ['Indie', char(.72, .6, .62, .15, .45, .5)], rock: ['Rock', char(.83, .52, .5, .06, .68, .5)], punk: ['Punk', char(.93, .6, .48, .02, .82, .4)],
   hiphop: ['Hip-hop', char(.6, .4, .85, .1, .65, .3)], house: ['House', char(.75, .65, .85, .05, .45, .5)], techno: ['Hard techno', char(.95, .2, .75, 0, .95, .3)], trance: ['Epic trance', char(.85, .55, .55, .03, .4, .95)],
   dnb: ['Drum and bass', char(.95, .4, .6, .03, .8, .6)], metal: ['Metal', char(.97, .2, .3, .02, 1, .5)],
 };
@@ -170,7 +171,7 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   function chooseTheme() {
     const mood = Number.isFinite(choice.character?.valence) || (Number.isFinite(features.character?.valence) && features.character.valence !== .5), target = [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], W = mood ? WEIGHTS.theme : [.35, .5, 0, 0];
     const avoid = (features.avoid || []).map(n => THEMES.find(t => t[0] === n)).filter(Boolean), l = THEMES.map(t => [t[0], -TRAITS.theme[t[0]].reduce((a, x, i) => a + W[i] * (x - target[i]) ** 2, 0) + .07 * (taste['theme:' + t[0]] || 0) - (avoid.includes(t) ? .5 : avoid.some(a => alike(a[1], t[1])) ? .15 : 0)]).sort((a, b) => b[1] - a[1]);
-    const top = l.filter(x => x[1] > l[0][1] - (mood ? .09 : .13)).slice(0, mood ? 6 : 14); return top[Math.floor(r() * top.length)][0];
+    const top = l.filter(x => x[1] > l[0][1] - (mood ? .16 : .13)).slice(0, mood ? 9 : 14); return top[Math.floor(r() * top.length)][0];
   }
   // The colors belong to the song: once chosen they stay (features.theme), however the measurement develops. Until the first one it stays warm white.
   const auto = features.theme || found, t = choice.custom ? ['Custom colors', ...choice.custom] : !choice.theme && features.listening ? LISTENING : THEMES.find(x => x[0] === (choice.theme || auto)) || THEMES[0];
