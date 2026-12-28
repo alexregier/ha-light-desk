@@ -2,6 +2,10 @@
 
 ## 0.6.0
 
+- Song parts are far calmer and correct themselves: every two seconds everything heard so far is judged again, also what is already over. Parts of a few seconds join their neighbour.
+- Songs that fade into each other no longer spoil the end and the start. The length of the overlap is found out by itself.
+- A build is only where the sound really rises. Rock that jumps into its chorus has none.
+- Lamps that are dark stay where they are, and go to their next position shortly before they are needed.
 - Room limits are easier: drag the four corners of an area on a map of the room. "Turn 90°" and "Mirror" for lamps that hang differently.
 - Finds the chorus by what comes back in the sound, for songs without time-stamped lyrics. Helps most when verse and chorus are about equally loud. Works after the first full play.
 - Mood, energy, groove and acoustic come from reccobeats.com if it knows the song, with help from Deezer. So colors fit happy and sad songs, and a new song has its colors after a moment. Can be turned off with the option `online_mood`.

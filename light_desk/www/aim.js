@@ -1,7 +1,7 @@
 /* Aiming: turns a point of the movement frame into pan and tilt of one real moving head.
    Lamp space: z points straight down, pan 0 swings along x. Angles are degrees from the middle of the motor range.
    A frame is four corners [pan, tilt] in the order back left, back right, front right, front left.
-   Four corners fix a perspective map from the square -1..1 to beam directions, so tilted or turned lamps need no extra settings. */
+   Four corners fix a map from the square -1..1 to beam directions. How the lamp hangs, see hanging(), only matters for drawing and moving them. */
 (function (root) {
 'use strict';
 const R = Math.PI / 180, clamp = (x, a, b) => x < a ? a : x > b ? b : x, lerp = (a, b, k) => a + (b - a) * k;
@@ -51,7 +51,9 @@ function defaultCorners(l, p) {
 /* The corners of one lamp for another one that hangs the same way, whatever their inverts, pan zero and tilt range are */
 function copyCorners(corners, from, to, p) {
   const s = l => [l.panInvert ? -1 : 1, l.tiltInvert ? -1 : 1], [a, b] = [s(from), s(to)];
-  return corners.map(c => c && [clamp((c[0] - (from.panZero || 0)) * a[0] * b[0] + (to.panZero || 0), -p.panRange / 2, p.panRange / 2), clamp(c[1] * a[1] * b[1], -p.tiltRange / 2, p.tiltRange / 2)]);
+  return corners.map(c => { if (!c) return c; const pan = (c[0] - (from.panZero || 0)) * a[0] * b[0] + (to.panZero || 0), tilt = c[1] * a[1] * b[1], most = p.panRange / 2;
+    const same = [0, -360, 360].map(x => [pan + x, tilt]).concat([-180, 180, -540, 540].map(x => [pan + x, -tilt])).filter(x => Math.abs(x[0]) <= most).sort((x, y) => Math.abs(x[0] - pan) - Math.abs(y[0] - pan))[0] || [clamp(pan, -most, most), tilt]; // the same direction can be reached in several ways
+    return [same[0], clamp(same[1], -p.tiltRange / 2, p.tiltRange / 2)]; });
 }
 /* Moves a whole area by degrees: 'side' to the right, 'depth' to the front, 'turn' around the lamp. null if a corner gets out of reach. */
 function moveCorners(corners, axis, deg, p, l) {

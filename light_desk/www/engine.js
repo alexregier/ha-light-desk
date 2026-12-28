@@ -232,9 +232,9 @@ function autopilot(m, intensity, song, k) {
   if (m.section === 'build') {
     look.brightness = B.peak * (.5 + .45 * k); look.zoom = lerp(.6, .25, k); look.size *= lerp(1.1, .4, k); // beams gather, the peak opens them again
     if (k > .6 && song.looks.drop[0].lamps === 'both') look.lamps = 'both'; if (k >= .75 && B.fill) look.dimmerTempo = 2;
-    if (B.dark && m.next === 'drop' && m.nextIn <= 1) dark = 0;
-    else if (m.next === 'drop' && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
+    if (m.next === 'drop' && m.nextIn > 1 && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
   }
+  if (B.dark && m.next === 'drop' && m.nextIn <= 1) dark = 0; // one beat of darkness before a peak, with or without a build
   if (m.section === 'drop') {
     // m.size: a song heard before, so its biggest peak is known
     const grow = Number.isFinite(m.size) ? clamp(m.size) : clamp(nth / 2 + bar / 64); look.brightness *= lerp(.85, 1, grow); look.size *= lerp(.8, 1, grow); // the first peak keeps something back for the last
@@ -329,6 +329,9 @@ class Engine {
       this.duration = (override ? .4 : source === 'scene' ? .5 : x.fade || 4) * 60 / m.bpm;
     }
     const fresh = compute(look, m, ctl.intensity, rig, ctl.area), prev = this.last;
+    // Lamps that are switched off stay where they are. If the next part is close and known, they already go to its first look.
+    const off = { spot: look.dimmer === 'off', beam: look.beam === 'off' }, soon = source === 'auto' && m.nextIn <= 4 && ctl.song.looks[m.next]?.[0], ahead = soon && (off.spot || off.beam) ? compute(soon, m, ctl.intensity, rig, ctl.area) : null;
+    fresh.forEach((f, i) => { const to = off[groupOf(profileOf(rig, rig.fixtures[i]))] && (ahead || prev)?.[i]; if (to) { f.pan = to.pan; f.tilt = to.tilt; } });
     this.fade = clamp(this.fade + dt / (this.duration || .01)); const k = this.fade * this.fade * (3 - 2 * this.fade);
     fresh.forEach((f, i) => {
       const v = this.from && this.from[i];

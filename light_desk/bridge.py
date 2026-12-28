@@ -11,6 +11,7 @@ import signal
 import time
 from asyncio.subprocess import PIPE
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -112,7 +113,8 @@ class Bridge:
         self.song = {"title": "", "artist": ""}
         self.pending: tuple[float, dict] | None = None
         self.progress: dict = {}  # where the announced song will be, comes with its title
-        self.ear = Listener(Library(DATA / "songs", write_safely))
+        self.slow = ThreadPoolExecutor(1)  # judging a long song takes a while on a small computer
+        self.ear = Listener(Library(DATA / "songs", write_safely), self.slow.submit)
         self.online = self.opt.get("online_lyrics", True) is not False
         self.asking: asyncio.Task | None = None
         self.moody = self.opt.get("online_mood", True) is not False
@@ -242,12 +244,17 @@ class Bridge:
             self.asking = asyncio.get_running_loop().create_task(self.look_online(s))
 
     async def look_online(self, s) -> None:
-        async with ClientSession() as session:
+        async def feel() -> None:
             if s.mood is None and self.moody:
                 s.mood = await mood.look_up(session, s.title, s.artist, s.duration, VERSION)
+
+        async def sing() -> None:
             if s.lines is None and self.online:
                 s.lines = await look_up(session, s.title, s.artist, s.duration, VERSION)
-        self.ear.version += 1
+                self.ear.version += 1
+
+        async with ClientSession() as session:
+            await asyncio.gather(feel(), sing())
 
     def character(self, now: float) -> dict[str, float] | None:
         """Measured, except for what the catalog knows better. With that a song need not be measured before it gets its colors."""
@@ -305,8 +312,10 @@ class Bridge:
             if self.pending and self.pending[0] <= now:
                 self.song, self.pending = self.pending[1], None
                 log.info("Song: %s - %s", self.song["artist"], self.song["title"])
+                old, p = self.ear.song, self.ear.position(now)
                 self.ear.start("", "", 0)
                 self.locate(self.progress)
+                self.ear.changed(old.duration - p if old and p is not None else None, self.ear.position(now))
             t = now + self.offset
             part = self.part(now)
             self.ear.tick(now, part["section"], self.analyzer.sound)
@@ -316,17 +325,11 @@ class Bridge:
 
     def part(self, t: float) -> dict:
         """What plays at t: from memory, else from the lyrics, else by ear."""
-        heard = self.analyzer.around(t)
+        heard = self.ear.heard_so_far(t) or self.analyzer.around(t)
         known = self.ear.parts_around(t, self.analyzer.on_beat)
         if known:
             return known
-        p = self.ear.by_lyrics(t, heard) or heard
-        rise = 16 * 60 / self.analyzer.anchor_at(t)[2]  # beats that lead up to a peak, as far as it is known in time
-        if p["section"] in ("calm", "verse") and p["next"] == "drop" and p["end"] is not None:
-            if t > p["end"] - rise:
-                return p | {"section": "build", "start": max(p["start"], p["end"] - rise)}
-            return p | {"next": "build", "end": p["end"] - rise}
-        return p
+        return self.ear.by_lyrics(t, heard) or heard
 
     def count_bars(self, now: float) -> None:
         """Remembers where the first beats are, and uses that the next time."""
@@ -553,6 +556,7 @@ async def main() -> None:
     for job in jobs:
         job.cancel()
     await bridge.leave()
+    bridge.slow.shutdown()  # the last song is written
     await runner.cleanup()
 
 

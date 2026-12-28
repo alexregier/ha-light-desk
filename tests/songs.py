@@ -15,7 +15,7 @@ def same(sec,real,pos):
     return {'outro':'calm','verse':'build','bridge':'calm'}.get(sec,sec)==real or sec=='bridge' and real=='build'
 def play(lis,start=0.,end=None,lead=3.,jump=None,offset=1000.):
     """plays x from start; returns how often section fits and whether the end of a part was known early"""
-    a=Analyzer();a.ease=(lis.library.limits[0]-CALM,lis.library.limits[1]-PEAK);lis.start('T','A',T);lis.progress(offset,start,1);a.new_song(offset);good=n=0;early=0;sizes=set();t=offset;pushed=offset;pos=start;zero=offset-start
+    a=Analyzer();a.ease=(lis.library.limits[0]-CALM,lis.library.limits[1]-PEAK);lis.fades=[0.];lis.start('T','A',T);lis.progress(offset,start,1);a.new_song(offset);good=n=0;early=0;sizes=set();t=offset;pushed=offset;pos=start;zero=offset-start
     while pos<(end or T)-.2:
         while pushed<t+lead and pushed-zero<T-.1:
             i=int(round((pushed-zero)*SR));a.push(x[i:i+4800],pushed);pushed+=.1
@@ -110,8 +110,8 @@ def score(s,truth):
     same=lambda p,r:{'verse':'verse','build':r if r!='drop' else 'x','drop':'drop','bridge':'bridge' if r=='bridge' else 'calm' if r=='calm' else 'verse','outro':r if r!='drop' else 'x','calm':'calm'}[p]==r
     ts=np.arange(1,s.duration-1,.5);return np.mean([same(kind_at(s.parts,t),[n for a,n in truth if a<=t][-1]) for t in ts])
 import repeats,songs
-P=[('calm',4),('verse',12),('drop',8),('verse',12),('drop',8),('bridge',8),('drop',12),('calm',4)];y,tr=tune(128,P,128,1);s2=learn(y);s2.judge((CALM,PEAK));w=score(s2,tr);g2=Song.load(json.loads(json.dumps(s2.dump())));g2.judge((CALM,PEAK));ok('chorus found by repetition',w>.8 and s2.by_sound,f'{w:.0%} {s2.singing()[0]}');ok('kept on disk with the notes',g2.parts==s2.parts and g2.by_sound,len(json.dumps(s2.dump())))
-s2.lines=ln;s2.singing();ok('lyrics go first',not s2.by_sound);y,_=tune(120,[('calm',8),('verse',16),('drop',16),('bridge',12),('calm',4)],3,1);ok('nothing comes back, nothing is claimed',not learn(y).singing()[0])
+P=[('calm',4),('verse',12),('drop',8),('verse',12),('drop',8),('bridge',8),('drop',12),('calm',4)];y,tr=tune(128,P,128,1);s2=learn(y);s2.judge((CALM,PEAK));w=score(s2,tr);g2=Song.load(json.loads(json.dumps(s2.dump())));g2.judge((CALM,PEAK));ok('chorus found by repetition',w>.8 and bool(s2.repeats[0]),f'{w:.0%} {s2.repeats[0]}');ok('kept on disk with the notes',g2.parts==s2.parts and g2.repeats==s2.repeats,len(json.dumps(s2.dump())))
+s2.lines=ln;s2.judge((CALM,PEAK));ok('lyrics go first',not s2.repeats[0]);y,_=tune(120,[('calm',8),('verse',16),('drop',16),('bridge',12),('calm',4)],3,1);n1=learn(y);n1.judge((CALM,PEAK));ok('nothing comes back, nothing is claimed',not n1.repeats[0])
 import time;big=np.random.default_rng(0).random((2400,40)).astype(np.float32);t0=time.time();repeats.find_chorus(big,np.random.default_rng(1).random(2400)*3,.5);ok('fast enough for 20 minutes',time.time()-t0<3,round(time.time()-t0,2));ok('empty and even sound',repeats.find_chorus(np.zeros((400,40),np.float32),np.zeros(400),.5)==([],[]))
 # the one
 res=[]
@@ -126,14 +126,29 @@ ok('the first beat of the bar is found',sum(r[0]=='heard' and r[1]==0 for r in r
 a.tell_one(a.end_time-60/157*1.1,a.end_time-3);ok('told by hand',a.one=='told' and round(a.beat_at(a.end_time-60/157*1.1))%4==0)
 m=Song('B','A',200.);m.cells[:]=-60;m.count[:]=1
 for a,b,v in [(0,20,-60),(20,40,-25),(40,60,-20),(60,80,-25),(80,100,-20),(100,130,-34),(130,150,-20),(150,160,-19),(160,200,-60)]:m.cells[int(a/CELL):int(b/CELL)]=v
-m.judge(lib.limits);ok('bridge before the last peak, builds before every peak',[p[1] for p in m.parts]==['calm','verse','build','drop','verse','build','drop','bridge','build','drop','outro'],m.parts)
+m.judge(lib.limits);ok('bridge before the last peak, a jump is no build',[p[1] for p in m.parts]==['calm','verse','drop','verse','drop','bridge','drop','outro'],m.parts)
+m.cells[int(108/CELL):int(130/CELL)]=np.linspace(-34,-24,44)[:,None];m.judge(lib.limits);ok('a rise is a build',('build' in [p[1] for p in m.parts]) and [p[1] for p in m.parts].count('build')==1,m.parts)
+for a,b,v in [(3,6,-20),(30,33,-20),(110,113,-45)]:m.cells[int(a/CELL):int(b/CELL)]=v
+m.judge(lib.limits);ok('no crumbs',all(q[0]-p[0]>=7 for p,q in zip(m.parts,m.parts[1:])),m.parts)
+# two songs that fade into each other
+class Lv:
+    def __init__(s,k):s.k=k
+    def __call__(s,a,b):return np.full(3,s.k((a+b)/2),np.float32)
+Q=Library(pathlib.Path(tempfile.mkdtemp()),wr);q=Listener(Q);q.fades=[0.];lev=Lv(lambda x:-45. if x<20 else -26. if x<45 else -20. if x<75 else -40. if x<92 else -18. if x<130 else -45.)
+q.start('One','A',100.);q.progress(0,0,1)
+for k in range(920):q.tick(k/10,'calm',lev)
+one=q.song;q.start('Two','A',100.);q.progress(92.,0,1);q.changed(8.,0.);ok('the overlap of two songs is noticed',8<=q.fade<=10,q.fade)
+for k in range(920,1840):q.tick(k/10,'calm',lev)
+two=q.song;q.finish();ok('the head of the next song does not count',not two.count[:16].any() and two.count[20:30].all() and two.cut[0]>=8,two.cut)
+q.start('Three','A',100.);q.progress(184.,0,1);q.changed(8.,0.);ok('its tail neither',not two.count[int(92/CELL):].any() and two.heard>.95 and bool(two.parts),(two.heard,two.parts))
 # pause, seek, odd edits, lessons without content
 q=Listener(Library(pathlib.Path(tempfile.mkdtemp()),wr));lv=lambda a,b:np.array([-20.,-20,-20],np.float32)
 def run(q,a,b,kinds,t0=0.):
     q.progress(t0,a,1)
-    for k in range(int((b-a)*10)):q.tick(t0+k/10,kinds(a+k/10),lv)
+    lv2=lambda x,y:np.full(3,{'calm':-45.,'build':-26.,'drop':-20.}[kinds(a+(x-t0))],np.float32) if x-t0<b-a else None
+    for k in range(int((b-a)*10)):q.tick(t0+k/10,kinds(a+k/10),lv2)
 K=lambda p:'calm' if p<20 else 'build' if p<40 else 'drop'
-q.start('P','A',100.);run(q,0,60,K);n=len(q.live);q.start('','',0);q.start('P','A',100.);run(q,60,99.5,K,200.);ok('a pause keeps the parts',n==3 and [x[1] for x in q.live]==['calm','build','drop'],q.live);q.finish();ok('and is one play',q.song.plays==1,q.song.plays)
+q.start('P','A',100.);run(q,0,60,K);n=len(q.live);q.start('','',0);q.start('P','A',100.);run(q,60,99.5,K,200.);ok('a pause keeps the parts',n>=2 and [x[1] for x in q.live][:3]==['calm','verse','drop'] and len(q.live)==3,q.live);q.finish();ok('and is one play',q.song.plays==1,q.song.plays)
 q.start('S','A',100.);run(q,0,10,K);q.lose(12.);ok('position unknown after a skip',q.position(11.) is not None and q.position(13.) is None);q.progress(12.3,50,1);ok('until it is told',abs(q.position(13.3)-51)<.01);q.lose(12.2);ok('told before the skip arrives also counts',q.position(13.3) is not None)
 q.edit([[0,'calm'],[5,'drop']],9)
 for bad in (None,10**400,'x'):

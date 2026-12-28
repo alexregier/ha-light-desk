@@ -35,10 +35,10 @@ const aimFx = (fx, pos, aim, rig, frames, { blackout, limits }) => { const [i, p
 const pulseFx = (fx, beat, rig, { blackout, limits }) => { const v = Math.exp(-7 * E.frac(beat)) * (E.mod(Math.floor(beat), 4) ? .55 : 1); fx.forEach((f, i) => { const p = E.profileOf(rig, rig.fixtures[i]); f.strobe = f.blind = 0; f.dim = blackout ? 0 : v * limits[f.kind === 'spot' ? 'spot' : 'beam']; f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; if (f.wheel >= 0) f.wheel = E.nearestColor(p, f.rgb); }); };
 /* Wheel check: lamps of one profile stand still in white light and switch between two far positions of a wheel, dark for as long as the profile says.
    test = [number of the profile, 0 color wheel or 1 gobo wheel] */
-const WHEEL_TEST = 1.5; // seconds between changes
-const wheelFx = (fx, pos, t, test, rig, frames, { blackout, limits }) => { const p = rig.profiles[test[0]], list = p && (test[1] ? p.gobos : p.colorwheel), other = list ? list.length >> 1 : 0, second = E.mod(Math.floor(t / WHEEL_TEST), 2), since = E.mod(t, WHEEL_TEST) * 1000;
+const WHEEL_TEST = 1.5; // seconds between changes, longer if the lamp is dark for long
+const wheelFx = (fx, pos, t, test, rig, frames, { blackout, limits }) => { const p = rig.profiles[test[0]], all = p && (test[1] ? p.gobos : p.colorwheel), list = all && (test[1] ? all.filter((g, i) => all.findIndex(x => x.pattern === g.pattern) === i) : all), other = list ? list.length >> 1 : 0, every = Math.max(WHEEL_TEST, ((test[1] ? p?.goboDark : p?.colorDark) || 0) / 1000 + .7), second = E.mod(Math.floor(t / every), 2), since = E.mod(t, every) * 1000;
   fx.forEach((f, i) => { const on = p && list.length > 1 && E.profileOf(rig, rig.fixtures[i]) === p; f.strobe = f.blind = 0; f.dim = on && !blackout && since >= (test[1] ? p.goboDark : p.colorDark) ? Math.min(.8, limits[f.kind === 'spot' ? 'spot' : 'beam']) : 0; if (!on) return;
-    pos[i] = E.Aim.solve(frames[i].at(0, .5), pos[i], p, 9, null, true); const at = second ? other : 0, c = p.colorwheel[test[1] ? 0 : at]; f.gobo = test[1] ? p.gobos[at].pattern : 'open'; f.prism = false; if (c && f.wheel >= 0) { f.wheel = test[1] ? 0 : at; f.rgb = E.rgb(c.color); f.rgb2 = c.color2 ? E.rgb(c.color2) : null; } }); };
+    pos[i] = E.Aim.solve(frames[i].at(0, .5), pos[i], p, 9, null, true); const at = second ? other : 0, c = p.colorwheel[test[1] ? 0 : at]; f.gobo = test[1] ? list[at].pattern : 'open'; f.prism = false; if (c && f.wheel >= 0) { f.wheel = test[1] ? 0 : at; f.rgb = E.rgb(c.color); f.rgb2 = c.color2 ? E.rgb(c.color2) : null; } }); };
 /* A running automatic look as a preset. Size and speed of the look and of live effects become one value. */
 const lookToScene = (l, name, i) => { const fx = l.fx || {}, group = g => ({ ...fx[g], speed: fx[g]?.speed || l.tempo, dimmerSpeed: fx[g]?.dimmerSpeed || l.dimmerTempo || 1, size: (fx[g]?.size ?? 1) * l.size, spread: (fx[g]?.spread ?? 1) * l.size });
   return sanitizeScene({ ...l, name, size: 1, tempo: 1, brightness: Math.max(.6, l.brightness), fx: { spot: group('spot'), beam: group('beam'), colorSpeed: fx.colorSpeed || 1 } }, i); };
@@ -68,7 +68,9 @@ class Desk {
         listening: !o }; return;
     }
     const h = this.heard; if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
-    if (m.mood && !h.mood && t - h.since < 20) { h.mood = true; h.checks = Math.max(1, h.checks); h.character = m.character; h.theme = null; h.listening = false; this.profile = null; this.song(); this.remember(); return; } // the catalog knows this song: choose the colors once more, but not in the middle of it
+    if (m.mood && !h.mood && m.character) { // the catalog knows this song. What was measured stays, and the colors are only chosen again at its very start
+      const { hardness, dynamics } = h.character || {}, early = Number.isFinite(m.pos) && m.pos < 10; h.mood = true; h.character = { ...m.character, ...(Number.isFinite(hardness) && { hardness }), ...(Number.isFinite(dynamics) && { dynamics }) };
+      h.checks = Math.max(1, h.checks); if (early || h.listening) h.theme = null; h.listening = false; this.profile = null; this.song(); this.remember(); return; }
     if (!m.character || t - h.since < [0, 30, 75, Infinity][h.checks]) return;
     h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; }
     this.song(); this.remember();

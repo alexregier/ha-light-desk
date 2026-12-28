@@ -33,12 +33,12 @@ First tap corner 1. If the light does not go to the back left, the lamp hangs tu
 
 - **Calm:** intro, quiet verse, break. Little light, slow.
 - **Verse:** steady, medium light with rhythm.
-- **Build:** leads up to a peak. Beams gather, light rises.
+- **Build:** the sound rises towards a peak, and so does the light. Many rock songs have none.
 - **Peak:** chorus or drop. Everything opens.
 - **Bridge:** the odd one out before the last peak. One kind of lamp, second color.
 - **Outro:** the light goes down.
 
-The first time a song plays, the add-on listens and guesses the parts as they come. It notes the loudness and judges the whole song afterwards. From then on all parts are known in advance. It needs songs with a known length between 20 seconds and 20 minutes, not radio streams.
+The first time a song plays, the add-on listens and guesses the parts as they come. It judges everything heard so far again every two seconds, so earlier parts may still change. It notes the loudness and judges the whole song afterwards. From then on all parts are known in advance. It needs songs with a known length between 20 seconds and 20 minutes, not radio streams.
 
 Under Song, Parts, you can pick a part, change what it is, move its start, join it or begin a new one at the current moment. What you set always wins. The limits between calm, verse and peak for all other songs also follow your corrections.
 

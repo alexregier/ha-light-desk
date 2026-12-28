@@ -36,6 +36,8 @@ async def look_up(session, title: str, artist: str, duration: float, version: st
                 return {}
             r.raise_for_status()
             d = await r.json(content_type=None)
+            if isinstance(d, dict) and d.get("error") and d["error"].get("code") != 800:  # Deezer reports a full quota like this, 800 is: no data
+                raise ValueError("refused")
             return d if isinstance(d, dict) else {}
 
     def rows(d: dict, key: str) -> list[dict]:
