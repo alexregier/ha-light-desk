@@ -25,7 +25,7 @@ It needs a 64-bit system (Raspberry Pi 4 or 5 recommended).
 
 ## Room limits
 
-Under Setup, Limits, save four corners for each lamp: back left, back right, front right, front left. The beam then stays inside that area, however the lamp is mounted. "Movement area" under Effects narrows it live.
+Under Setup, Limits, save four corners for each lamp: back left, back right, front right, front left. The beam then stays inside that area, however the lamp is mounted. Back is the wall behind the lamps, front is the audience. Front corners may be on a wall or point up. To save time, set one lamp, copy its limits to the others, then pick each one and move its "Whole area" until the beams meet. "Show other fixtures" lights the same corner with all of them. "Movement area" under Effects narrows it live.
 
 ## Options
 

@@ -247,38 +247,48 @@ $('templateSelect').onchange = e => { const v = LightEngine.TEMPLATES[e.target.v
 $('rigReset').onclick = () => { editRig(() => rig = clone(RIG)); renderBackup(); $('jm').textContent = 'Fixtures are reset. Undo is on the Fixtures tab.'; };
 
 
-// Aim: save four corners per fixture, the frame that its beam never leaves
-const CORNERS = ['Back left', 'Back right', 'Front right', 'Front left'], solver = new LightEngine.Aim.Solver(), MAP = 2.4;
-let aimed = 0, corner = 0, jog = { pan: 0, tilt: 0 }, tracing = false, traceTime = 0, aiming = false;
-const aimFix = () => rig.fixtures[aimed] || rig.fixtures[aimed = 0], aimProfile = () => LightEngine.profileOf(rig, aimFix()), aimFrame = () => LightEngine.Aim.saved(aimFix()), count = l => l.frame ? l.frame.filter(Boolean).length : 0;
-const startCorner = (l, i) => { const c = l.frame?.[i] || LightEngine.Aim.defaultCorners(l, LightEngine.profileOf(rig, l))[i]; return { pan: c[0], tilt: c[1] }; };
-const spotOnMap = (pan, tilt) => { const d = LightEngine.Aim.direction(pan, tilt), z = Math.max(d[2], .05); return [clamp(d[0] / z, -MAP, MAP), clamp(d[1] / z, -MAP, MAP)]; };
+// Aim: save four corners per fixture, the frame that its beam never leaves. Corner 4 stands for the whole area.
+const CORNERS = ['Back left', 'Back right', 'Front right', 'Front left'], EDGE = [[-1, -1], [1, -1], [1, 1], [-1, 1]], ALL = 4, solver = new LightEngine.Aim.Solver(), MAP = 2.7; // map: 45 degrees are 1, so 2 is horizontal
+let aimed = 0, corner = 0, jog = { pan: 0, tilt: 0 }, tracing = false, traceTime = 0, tracePoint = [0, 0], aiming = false, together = false;
+const { Aim } = LightEngine, aimFix = () => rig.fixtures[aimed] || rig.fixtures[aimed = 0], aimProfile = () => LightEngine.profileOf(rig, aimFix()), aimFrame = () => Aim.saved(aimFix()), count = l => l.frame ? l.frame.filter(Boolean).length : 0;
+const angles = (d, prev) => Aim.solve(d, prev, aimProfile(), 9, null, true), rounded = c => c.map(x => +x.toFixed(3));
+const startCorner = (l, i) => { const F = i === ALL && Aim.saved(l); if (F) return angles(F.at(0, 0), { pan: l.frame[0][0], tilt: 0 }); const c = l.frame?.[i] || Aim.defaultCorners(l, LightEngine.profileOf(rig, l))[i]; return { pan: c[0], tilt: c[1] }; };
+const onMap = d => { const r = Math.hypot(d[0], d[1]) || 1, k = Math.min(MAP, Math.atan2(r, d[2]) / Math.PI * 4) / r; return [d[0] * k, d[1] * k]; }, spotOnMap = (pan, tilt) => { const d = Aim.direction(pan, tilt); return onMap(Math.hypot(d[0], d[1]) < 1e-6 ? [0, 0, 1] : d); };
 const setJog = (pan, tilt) => { const p = aimProfile(); jog = { pan: clamp(pan, -p.panRange / 2, p.panRange / 2), tilt: clamp(tilt, -p.tiltRange / 2, p.tiltRange / 2) }; };
-const drawBeam = q => { const [x, y] = spotOnMap(q.pan, q.tilt), b = $('aimBeam'); if (!b) return; b.setAttribute('cx', x); b.setAttribute('cy', y); const l = $('aimLine'); l.setAttribute('x2', x); l.setAttribute('y2', y); $('panValue').textContent = q.pan.toFixed(1) + '°'; $('tiltValue').textContent = q.tilt.toFixed(1) + '°'; };
-const renderAim = () => { const l = aimFix(), n = count(l), F = aimFrame();
-  $('aimPick').innerHTML = rig.fixtures.map((x, i) => `<button data-i="${i}" aria-pressed="${i === aimed}" aria-label="Fixture ${i + 1}${LightEngine.Aim.saved(x) ? ', limits saved' : ''}">${icon(LightEngine.profileOf(rig, x).role === 'spot' ? 'spot' : 'beam')}<span>${i + 1}${LightEngine.Aim.saved(x) ? ' ✓' : ''}</span></button>`).join('');
-  const pts = (l.frame || []).map(c => c && spotOnMap(c[0], c[1]));
-  $('aimMap').innerHTML = `<path d="M-${MAP} 0H${MAP}M0-${MAP}V${MAP}" stroke="#333" stroke-width=".015"/>${F ? `<polygon points="${pts.map(p => p.join()).join(' ')}" fill="var(--a)" fill-opacity=".14" stroke="var(--a)" stroke-width=".03"/>` : ''}<line id="aimLine" x1="0" y1="0" stroke="#fff" stroke-width=".02" opacity=".5"/><circle r=".07" fill="#777"/>${pts.map((p, i) => p ? `<circle cx="${p[0]}" cy="${p[1]}" r=".12" fill="var(--a)"/><text x="${p[0]}" y="${p[1] + .06}" font-size=".17" font-weight="700" text-anchor="middle" fill="#000">${i + 1}</text>` : '').join('')}<circle id="aimBeam" r=".17" fill="none" stroke="#fff" stroke-width=".045"/>`;
-  $('corners').innerHTML = [0, 1, 3, 2].map(i => `<button data-i="${i}" aria-pressed="${i === corner && !tracing}">${i + 1}. ${CORNERS[i]}<small>${l.frame?.[i] ? 'Saved' : 'Not saved'}</small></button>`).join('');
-  $('cornerSave').innerHTML = icon('plus') + 'Save corner ' + (corner + 1); $('cornerSave').disabled = tracing;
+const drawBeam = q => { const [x, y] = spotOnMap(q.pan, q.tilt), b = $('aimBeam'); if (!b) return; b.setAttribute('cx', x); b.setAttribute('cy', y); const l = $('aimLine'); l.setAttribute('x2', x); l.setAttribute('y2', y);
+  if ($('panValue')) { $('panValue').textContent = q.pan.toFixed(1) + '°'; $('tiltValue').textContent = q.tilt.toFixed(1) + '°'; } };
+const JOGS = [[['pan', 'Pan', 'pan'], ['tilt', 'Tilt', 'tilt']], [['side', 'Left, right', 'pan'], ['depth', 'Back, front', 'tilt'], ['turn', 'Turn', 'reset']]]; let jogsFor = -1;
+const renderJogs = () => { const k = corner === ALL ? 1 : 0; if (k === jogsFor) return; jogsFor = k;
+  $('jogs').innerHTML = JOGS[k].map(([a, n, ic]) => `<div class="jog">${icon(ic)}<b>${n}</b><output${k ? '' : ` id="${a}Value"`}></output>${[-10, -1, -.1, .1, 1, 10].map(s => `<button data-axis="${a}" data-step="${s}" aria-label="${n} ${s} degrees">${s > 0 ? '+' : '−'}${Math.abs(s)}</button>`).join('')}</div>`).join(''); };
+const aimEdge = F => EDGE.flatMap(([u, v], i) => { const [a, b] = EDGE[(i + 1) % 4]; return Array.from({ length: 12 }, (_, k) => F.at(u + (a - u) * k / 12, v + (b - v) * k / 12)); }); // around the area
+const renderAim = () => { const l = aimFix(), n = count(l), F = aimFrame(), done = rig.fixtures.filter(x => Aim.saved(x)).length; if (corner === ALL && !F) corner = 0; renderJogs();
+  $('aimPick').innerHTML = rig.fixtures.map((x, i) => `<button data-i="${i}" aria-pressed="${i === aimed}" aria-label="Fixture ${i + 1}${Aim.saved(x) ? ', limits saved' : ''}">${icon(LightEngine.profileOf(rig, x).role === 'spot' ? 'spot' : 'beam')}<span>${i + 1}${Aim.saved(x) ? ' ✓' : ''}</span></button>`).join('');
+  const pts = (l.frame || []).map(c => c && spotOnMap(c[0], c[1])), edge = F ? aimEdge(F).map(onMap) : [];
+  $('aimMap').innerHTML = `<path d="M-${MAP} 0H${MAP}M0-${MAP}V${MAP}" stroke="#333" stroke-width=".015"/><circle r="1" fill="none" stroke="#333" stroke-width=".015"/><circle r="2" fill="none" stroke="#777" stroke-width=".02" stroke-dasharray=".08 .06"/><text y="2.6" font-size=".19" text-anchor="middle" fill="#aaa">horizontal, up from here</text>${F ? `<polygon points="${edge.map(p => p.map(x => x.toFixed(3)).join()).join(' ')}" fill="var(--a)" fill-opacity=".14" stroke="var(--a)" stroke-width=".03"/>` : ''}<line id="aimLine" x1="0" y1="0" stroke="#fff" stroke-width=".02" opacity=".5"/><circle r=".07" fill="#777"/>${pts.map((p, i) => p ? `<circle cx="${p[0]}" cy="${p[1]}" r=".14" fill="var(--a)"/><text x="${p[0]}" y="${p[1] + .07}" font-size=".2" font-weight="700" text-anchor="middle" fill="#000">${i + 1}</text>` : '').join('')}<circle id="aimBeam" r=".19" fill="none" stroke="#fff" stroke-width=".05"/>`;
+  $('corners').innerHTML = [0, 1, 3, 2].map(i => `<button data-i="${i}" aria-pressed="${i === corner && !tracing}">${i + 1}. ${CORNERS[i]}<small>${l.frame?.[i] ? 'Saved' : 'Not saved'}</small></button>`).join('') + `<button data-i="${ALL}" class="wide" aria-pressed="${corner === ALL && !tracing}"${F ? '' : ' disabled'}>Whole area<small>Moves all four corners, saved at once</small></button>`;
+  $('cornerSave').hidden = corner === ALL; $('cornerSave').innerHTML = icon('plus') + 'Save corner ' + (corner + 1); $('cornerSave').disabled = tracing;
   $('aimState').textContent = F ? 'Limits active. This fixture stays inside them.' : n === 4 ? 'These corners do not form an area. Check that they go around in order.' : n ? `${4 - n} more to go. Until then a default area is used.` : 'No limits saved. A default area straight below the fixture is used.';
-  $('trace').disabled = !F; press($('trace'), tracing); $('aimClear').disabled = !n; $('aimCopy').disabled = !aimed || !count(rig.fixtures[aimed - 1]); drawBeam(jog); };
-const pickCorner = i => { tracing = false; corner = i; const c = startCorner(aimFix(), i); setJog(c.pan, c.tilt); renderAim(); };
+  const others = done - (F ? 1 : 0); $('trace').disabled = !F; press($('trace'), tracing); $('aimClear').disabled = !n; $('aimTogether').disabled = !others; press($('aimTogether'), together && others > 0); $('aimCopies').hidden = !F;
+  $('aimCopies').querySelector('p').textContent = `Copy the limits of fixture ${aimed + 1} to`; drawBeam(jog); };
+const pickCorner = i => { tracing = false; corner = i === ALL && !aimFrame() ? 0 : i; const c = startCorner(aimFix(), corner); setJog(c.pan, c.tilt); renderAim(); };
 const nextOpen = () => { for (let k = 1; k <= 4; k++) { const i = (corner + k) % 4; if (!aimFix().frame?.[i]) return i; } return -1; };
-$('aimPick').onclick = e => { const b = e.target.closest('button'); if (b) { aimed = +b.dataset.i; const o = [0, 1, 2, 3].find(i => !aimFix().frame?.[i]); pickCorner(o ?? 0); } };
+$('aimPick').onclick = e => { const b = e.target.closest('button'); if (b) { aimed = +b.dataset.i; const o = [0, 1, 2, 3].find(i => !aimFix().frame?.[i]); pickCorner(o ?? corner); } }; // with limits: the same corner, to compare fixtures
 $('corners').onclick = e => { const b = e.target.closest('button'); if (b) pickCorner(+b.dataset.i); };
-$('cornerSave').onclick = () => { editRig(() => { const l = aimFix(); l.frame = l.frame || [null, null, null, null]; l.frame[corner] = [+jog.pan.toFixed(3), +jog.tilt.toFixed(3)]; }); const n = nextOpen(); if (n >= 0) pickCorner(n); else renderAim(); };
-$('jogs').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d?.step) return; tracing = false; const s = +d.step; setJog(jog.pan + (d.axis === 'pan' ? s : 0), jog.tilt + (d.axis === 'tilt' ? s : 0)); renderAim(); };
-$('jogs').innerHTML = ['pan', 'tilt'].map(a => `<div class="jog">${icon(a)}<b>${a === 'pan' ? 'Pan' : 'Tilt'}</b><output id="${a}Value"></output>${[-10, -1, -.1, .1, 1, 10].map(s => `<button data-axis="${a}" data-step="${s}" aria-label="${a} ${s} degrees">${s > 0 ? '+' : '−'}${Math.abs(s)}</button>`).join('')}</div>`).join('');
-let mapDrag = false; const moveOnMap = e => { const r = $('aimMap').getBoundingClientRect(), x = ((e.clientX - r.left) / r.width * 2 - 1) * MAP, y = ((e.clientY - r.top) / r.height * 2 - 1) * MAP, q = LightEngine.Aim.solve([x, y, 1], jog, aimProfile(), 9, null, true); setJog(q.pan, q.tilt); drawBeam(jog); };
-$('aimMap').addEventListener('pointerdown', e => { try { $('aimMap').setPointerCapture(e.pointerId); } catch (x) {} mapDrag = true; if (tracing) { tracing = false; renderAim(); } moveOnMap(e); });
+$('cornerSave').onclick = () => { editRig(() => { const l = aimFix(); l.frame = l.frame || [null, null, null, null]; l.frame[corner] = rounded([jog.pan, jog.tilt]); }); const n = nextOpen(); if (n >= 0) pickCorner(n); else renderAim(); };
+const moveArea = (axis, s) => { const f = Aim.moveCorners(aimFix().frame, axis, s, aimProfile()); if (!f) { $('aimState').textContent = 'Not possible, the area would leave what this fixture can reach.'; return; } editRig(() => aimFix().frame = f.map(rounded)); pickCorner(ALL); };
+$('jogs').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d?.step) return; tracing = false; const s = +d.step; if (corner === ALL) { moveArea(d.axis, s); return; } setJog(jog.pan + (d.axis === 'pan' ? s : 0), jog.tilt + (d.axis === 'tilt' ? s : 0)); renderAim(); };
+let mapDrag = false; const moveOnMap = e => { const r = $('aimMap').getBoundingClientRect(), x = ((e.clientX - r.left) / r.width * 2 - 1) * MAP, y = ((e.clientY - r.top) / r.height * 2 - 1) * MAP, m = Math.hypot(x, y), a = Math.min(m * Math.PI / 4, aimProfile().tiltRange * Math.PI / 360), k = m > 1e-6 ? Math.sin(a) / m : 0, q = angles([x * k, y * k, Math.cos(a)], jog); setJog(q.pan, q.tilt); drawBeam(jog); };
+$('aimMap').addEventListener('pointerdown', e => { if (corner === ALL) pickCorner(0); try { $('aimMap').setPointerCapture(e.pointerId); } catch (x) {} mapDrag = true; if (tracing) { tracing = false; renderAim(); } moveOnMap(e); });
 $('aimMap').addEventListener('pointermove', e => { if (mapDrag) moveOnMap(e); }); for (const t of ['pointerup', 'pointercancel']) $('aimMap').addEventListener(t, () => mapDrag = false);
-$('trace').onclick = () => { tracing = !tracing; traceTime = 0; renderAim(); };
+$('trace').onclick = () => { tracing = !tracing; traceTime = 0; renderAim(); }; $('aimTogether').onclick = () => { together = !together; renderAim(); };
 $('aimClear').onclick = () => { editRig(() => aimFix().frame = null); pickCorner(0); };
-$('aimCopy').onclick = () => { editRig(() => aimFix().frame = clone(rig.fixtures[aimed - 1].frame)); pickCorner(0); };
-/* While aiming: one white beam, everything else dark, straight from the jog position */
-const aimStep = (fx, pos, dt) => { const l = aimFix(), p = aimProfile(), F = tracing && aimFrame(); if (F) { traceTime = (traceTime + dt / 3) % 4; const k = traceTime | 0, f = (traceTime % 1) * 2 - 1, q = LightEngine.Aim.solve(F.at(...[[f, -1], [1, f], [-f, 1], [-1, -f]][k]), jog, p, dt, null, true); jog = { pan: q.pan, tilt: q.tilt }; drawBeam(jog); }
-  DeskState.aimFx(fx, pos, aimed, jog, p, { blackout: flash.blackout, limits }); };
+$('aimCopies').onclick = e => { const g = e.target.closest('button')?.dataset.to; if (!g) return; const from = aimFix(); let n = 0;
+  editRig(() => rig.fixtures.forEach(l => { const p = LightEngine.profileOf(rig, l); if (l === from || (g !== 'all' && LightEngine.groupOf(p) !== g)) return; l.frame = Aim.copyCorners(from.frame, from, l, p).map(rounded); n++; })); together = n > 0; renderAim();
+  $('aimState').textContent = n ? `Copied to ${n} fixture${n > 1 ? 's' : ''}. They hang elsewhere, so now pick each one and move its whole area.` : 'There is no other fixture of this kind.'; };
+/* While aiming: white beams from the jog position, everything else dark. together: the other fixtures show the same corner or the same point while tracing. */
+const aimLive = () => [aimed, +jog.pan.toFixed(2), +jog.tilt.toFixed(2), ...(together ? (tracing ? tracePoint : corner === ALL ? [0, 0] : EDGE[corner]).map(x => +x.toFixed(3)) : [])];
+const aimStep = (fx, pos, dt) => { const F = tracing && aimFrame(); if (F) { traceTime = (traceTime + dt / 3) % 4; const k = traceTime | 0, f = (traceTime % 1) * 2 - 1; tracePoint = [[f, -1], [1, f], [-f, 1], [-1, -f]][k]; const q = Aim.solve(F.at(...tracePoint), jog, aimProfile(), dt, null, true); jog = { pan: q.pan, tilt: q.tilt }; drawBeam(jog); }
+  DeskState.aimFx(fx, pos, aimLive(), rig, solver.frames, { blackout: flash.blackout, limits }); };
 
 // Every shared setting: read, store, show
 const SHARED = {
@@ -298,7 +308,7 @@ pl.onDesk = m => {
   if (m.doc) { const first = !synced; synced = synced || {}; online = true; for (const k in SHARED) if (k in m.doc && !(k in unconfirmed) && JSON.stringify(m.doc[k]) !== synced[k] && (first || readShared(k) === synced[k])) { const before = k === 'scenes' ? JSON.stringify(scenes[slot]) : ''; SHARED[k][1](m.doc[k]); synced[k] = readShared(k); const show = SHARED[k][2]; if (show) k === 'scenes' && before === JSON.stringify(scenes[slot]) ? renderPads() : later(k, show); } changed = true; }
 };
 function syncDesk(now, onAim) { if (!online) return;
-  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, pulse, aim: onAim ? [aimed, +jog.pan.toFixed(2), +jog.tilt.toFixed(2)] : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
+  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, pulse, aim: onAim ? aimLive() : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
   if (l !== lastLive ? now - liveAt > 40 : now - liveAt > 2000) { lastLive = l; liveAt = now; send({ live: JSON.parse(l) }); }
   if (now - lastSync < 80) return; lastSync = now; let set = null; for (const k in SHARED) { if (!changed && SAVED.includes(k)) continue; const v = readShared(k); if (v !== synced[k]) { synced[k] = v; (set = set || {})[k] = JSON.parse(v); } } changed = false; if (set) { sent++; for (const k in set) unconfirmed[k] = sent; send({ set, n: sent }); } }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { store(); lastLive = ''; send({ live: {} }); } });
@@ -309,8 +319,8 @@ let lastTime = performance.now(), frameCount = 0;
 const frame = () => { const now = performance.now(), dt = Math.min(.1, (now - lastTime) / 1000); lastTime = now; if (off) return; runWaiting();
   const m = pl.state(offset / 1000), fx = en.step(m, dt, { auto, song, area, overrides, limits, scene: preview ? scenes[slot] : held >= 0 ? scenes[held] : others.hold >= 0 ? scenes[others.hold] : active >= 0 ? scenes[active] : null, intensity: intensity / 100, strobeAllowed: strobeOk, blinder: flash.blinder || others.blinder, strobe: flash.strobe || others.strobe, blackout: flash.blackout }, rig);
   const pos = solver.step(fx, rig, LightEngine.profileOf, dt), onAim = aiming && screen === 'fixtures'; if (onAim) aimStep(fx, pos, dt); if (pulse || others.pulse) DeskState.pulseFx(fx, m.beat, rig, { blackout: flash.blackout, limits }); syncDesk(now, onAim);
-  bu.outline = onAim && aimFrame() ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * Stage.AREA_X, y * Stage.AREA_Y, 0]) : null;
-  bu.draw(fx, solver.rays(rig, LightEngine.profileOf, bu.lamps, Stage.AREA_X, Stage.AREA_Y), flash.blackout || onAim ? 0 : en.info.blinder * Math.max(limits.spot, limits.beam), now / 1000); animateIcons(m.beat);
+  { const F = onAim && aimFrame(), o = bu.lamps[aimed]; bu.outline = F && o ? aimEdge(F).map(d => Stage.meet(o, F.toRoom(d)).p) : null; }
+  bu.draw(fx, solver.rays(), flash.blackout || onAim ? 0 : en.info.blinder * Math.max(limits.spot, limits.beam), now / 1000); animateIcons(m.beat);
   if (screen === 'effects' && effectTab === 'area') { const pk = $('dots').children; fx.forEach((f, i) => { if (pk[i]) { pk[i].style.left = (f.pan + 1) * 50 + '%'; pk[i].style.top = (f.tilt + 1) * 50 + '%'; pk[i].style.opacity = .3 + .7 * f.dim; } }); }
   if (frameCount++ % 8 === 0) { renderNotice(); const i = en.info, who = { auto: 'Auto: ', scene: preview ? window.BRIDGE ? 'Preview on this screen: ' : 'Preview: ' : 'Preset: ', base: '' }[i.source];
     $('look').textContent = message || (window.BRIDGE && !online ? 'Not connected. Changes are sent later.' : hasOverrides() && i.source === 'auto' ? 'Auto with your effects' : who + i.name) + (i.palette && i.source === 'auto' && (online || !window.BRIDGE) ? ', ' + i.palette : '');

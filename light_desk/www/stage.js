@@ -1,7 +1,7 @@
 /* Virtual stage: a small room in real perspective. Beams come from the motor positions, so depth and motor lag are visible.
    Room in meters: x right, y towards the viewer, z up, floor at 0. Drag to look around. */
 (function (root) {
-const R = Math.PI / 180, SIDE = 3.4, BACK = -3, FRONT = 4.2, TOP = 2.8, LAMP = 2.55, AREA_X = 2.9, AREA_Y = 2.4, limit = (x, a, b) => Math.min(b, Math.max(a, x));
+const R = Math.PI / 180, SIDE = 3.4, BACK = -3, FRONT = 4.2, TOP = 2.8, LAMP = 2.55, limit = (x, a, b) => Math.min(b, Math.max(a, x));
 const VIEWS = { front: [0, 6], angle: [-32, 24], top: [0, 86] };
 const PEOPLE = [[-2.3, 1.5], [-1.9, 1.8], [.2, 2], [1.7, 1.3], [2.1, 1.7]];
 const unit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -91,5 +91,5 @@ class Stage {
       g.fillStyle = '#cfc9c8'; g.fillText(i + 1, top[0], Math.max(8 * this.d, top[1] - 9 * this.d)); });
   }
 }
-Object.assign(Stage, { VIEWS, LAMP, AREA_X, AREA_Y }); root.Stage = Stage;
+Object.assign(Stage, { VIEWS, meet }); root.Stage = Stage;
 })(this);
