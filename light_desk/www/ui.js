@@ -65,7 +65,7 @@ let caught = null, noteTimer; const saveNote = (t, u) => { $('saveNote').hidden 
 const catching = v => { caught = v; press($('saveLook'), !!v); $('pads').classList.toggle('choose', !!v); };
 $('saveLook').onclick = () => { if (caught) { catching(null); saveNote(''); return; } const l = en.info.look; if (en.info.source !== 'auto' || !l) { saveNote(auto ? 'Release the preset first, then save the automatic look.' : 'Turn on Auto first, then save its look.'); return; }
   catching(clone(l)); saveNote('Tap the pad to replace with this look.'); };
-const keepLook = i => { const old = scenes[i].name; lastEdit = ''; pushUndo('save', i); scenes[i] = DeskState.lookToScene(caught, `${caught.palette || ''} ${LABELS[caught.movement]}`.trim(), i); catching(null); lastEdit = ''; saveNote(`Saved as "${scenes[i].name}", replaces "${old}".`, true); renderScene(); save(); };
+const keepLook = i => { const old = scenes[i].name; lastEdit = ''; pushUndo('save', i); scenes[i] = DeskState.lookToScene(caught, `${caught.palette || ''} ${LABELS[caught.dimmer === 'off' ? caught.beamMovement : caught.movement]}`.trim(), i); catching(null); lastEdit = ''; saveNote(`Saved as "${scenes[i].name}", replaces "${old}".`, true); renderScene(); save(); };
 $('saveUndo').onclick = () => { undoStep(); saveNote(''); };
 const padDown = i => caught ? keepLook(i) : latch ? setActive(active === i ? -1 : i) : setHeld(i), padUp = i => { if (held === i) setHeld(-1); };
 const holdable = (b, on, off) => { b.addEventListener('pointerdown', e => { if (e.button || b.disabled) return; try { b.setPointerCapture(e.pointerId); } catch (x) {} on(); }); for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, off); b.addEventListener('contextmenu', e => e.preventDefault());
@@ -205,7 +205,7 @@ $('variant').onclick = () => setChoice({ variant: (choice().variant | 0) + 1 });
 let ratingTimer; const ratingNote = t => { $('tasteNote').textContent = t; clearTimeout(ratingTimer); ratingTimer = setTimeout(() => $('tasteNote').textContent = '', 5000); };
 const rateLook = d => { const l = en.info.look; if (en.info.source !== 'auto' || !l) { ratingNote('Ratings work while the autopilot is running.'); return; }
   const keys = ['lamps:' + l.lamps]; if (l.dimmer !== 'off') keys.push('movement:' + l.movement, 'dimmer:' + l.dimmer, 'gobo:' + l.gobo); if (l.beam !== 'off') keys.push('movement:' + l.beamMovement, 'dimmer:' + l.beam); if (!choice().theme && !choice().custom) keys.push('theme:' + song.theme[0]);
-  for (const k of new Set(keys)) { const [a, b] = k.split(':'); if (LightEngine.TRAITS[a][b]) taste[k] = clamp((taste[k] || 0) + d, -3, 3); }
+  for (const k of new Set(keys)) { const [a, b] = k.split(':'); if (LightEngine.TRAITS[a][b] && !/:(still|center)$/.test(k)) taste[k] = clamp((taste[k] || 0) + d, -3, 3); }
   if (d < 0) setChoice({ variant: (choice().variant | 0) + 1 }); else { refreshSong(); save(); } ratingNote(d > 0 ? 'Noted. You will see more like this.' : 'Noted. Here is another fitting variant.'); };
 $('fits').onclick = () => rateLook(1); $('fitsNot').onclick = () => rateLook(-1); $('tasteReset').onclick = () => { taste = {}; refreshSong(); save(); ratingNote('Your ratings are cleared.'); };
 $('known').innerHTML = Music.LIBRARY.map(s => `<option value="${esc(s.artist)} - ${esc(s.title)}">`).join('');

@@ -34,7 +34,7 @@ const MOVES = {
   still:  (s, b, o = NEUTRAL) => [s * .55 * o.spread, 0],
   center: (s, b, o = NEUTRAL) => [-s * .75 * o.spread, .1],
   fan:    (s, b, o = NEUTRAL) => [s * (.12 + .88 * o.size * (.5 - .5 * Math.cos(TAU * b / 16 + phase('fan', s, o)))), .25],
-  circle: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('circle', s, o), z = .32 * o.size; return [s * .35 * o.spread + z * Math.cos(a), Math.max(.42, z + .06) + z * Math.sin(a)]; },
+  circle: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('circle', s, o), z = .32 * o.size; return [s * .35 * o.spread + z * Math.cos(a), Math.max(.42 * Math.min(1, o.size), z + .06) + z * Math.sin(a)]; },
   eight:  (s, b, o = NEUTRAL) => { const p = phase('eight', s, o); return [.55 * o.size * Math.sin(TAU * b / 16 + p), .5 * o.size * Math.sin(TAU * b / 8 + 2 * p)]; },
   wave:   (s, b, o = NEUTRAL) => { const a = Math.sin(TAU * b / 8 + phase('wave', s, o)) * o.size; return [.4 * a, .7 * a]; },
   cross:  (s, b, o = NEUTRAL) => [-s * .9 * o.size * Math.cos(TAU * b / 16 + phase('cross', s, o)), .35],
@@ -166,7 +166,7 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
     const e = SECTION_ENERGY[section](c.energy), k = section === 'drop' ? 1 : section === 'build' ? .8 : .5, target = [e, edge * k, playful * (section === 'outro' ? .5 : 1), section === 'drop' ? grand : .6 * grand], l = looks[section] = [], used = { m: [], d: [], b: [], w: [], g: [] };
     const patterns = section === 'calm' || section === 'outro' ? ['full', 'breathe', 'pairs'] : all('dimmer').filter(x => x !== 'off'); // quiet parts do not flash
     for (let i = 0; i < (section === 'drop' ? 5 : 3); i++) {
-      // Washes carry the mood: calmer than the spots. Spots stay dark in quiet parts of quiet songs now and then.
+      // Washes carry the mood: calmer than the spots.
       const low = [e * .75, target[1] * .7, target[2] * .8, target[3]], o = {
         movement: choose('movement', target, moves.filter(x => x !== 'random' || (c.energy > .8 && playful > .6)), used.m), dimmer: choose('dimmer', target, patterns, used.d),
         beamMovement: choose('movement', low, moves.filter(x => x !== 'random'), used.b), gobo: choose('gobo', target, GOBOS, used.g),
@@ -184,10 +184,9 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   }
   const whole = pickLamps(looks, c, edge, rng(hashS(key + '#lamps' + v)), taste, t === LISTENING), alone = new Set(); pickMovers(looks, c, edge, rng(hashS(key + '#moves' + v)));
   for (const o of Object.values(looks).flat()) {
-    const wash = o.lamps === 'beam'; if (o.lamps !== 'both') alone.add(o.lamps);
+    if (o.lamps !== 'both') alone.add(o.lamps);
     // Colors split between the two kinds would leave only one of them, or flip the whole room, so they go side by side or it is color 1 alone.
     if (o.lamps !== 'both' && /split|bar/.test(o.color)) { if (o.colors[0] !== o.colors[1] && playful > .45) o.color = 'alternate'; else { o.color = 'single'; o.colors = [t[1], t[1]]; } }
-    o.name = wash ? LABELS[o.beamMovement] + ', ' + LABELS[o.beam] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo]);
   }
   const speed = { .25: 'quarter speed', .5: 'half speed', 1: 'normal speed', 2: 'double speed' }[looks.drop[0].tempo], reasons = [
     [c.energy < .4 ? 'Low energy' : c.energy < .75 ? 'Medium energy' : 'High energy', `${speed} at the peaks, up to ${Math.round(behavior.peak * 100)}% brightness`],
@@ -201,15 +200,18 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   return { key, theme: t, auto, found, character: c, behavior, looks, reasons };
 }
 
-function autopilot(m, intensity, song) {
+/* How far a build has come, 0 to 1. Its end is often known only a few beats ahead, so the engine smooths the jump. */
+const buildUp = m => { const rise = .7 * (1 - Math.exp(-m.beatsIn / 24)); return isFinite(m.nextIn) ? lerp(rise, 1, clamp(1 - m.nextIn / 12)) : rise; };
+const lookName = o => o.dimmer === 'off' ? LABELS[o.beamMovement] + ', ' + LABELS[o.beam] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo]);
+function autopilot(m, intensity, song, k) {
   const l = song.looks[m.section] || song.looks.calm, bar = Math.floor(m.beatsIn / 4);
   // Like a chorus, a part comes back with its own look. Every second phrase brings a variation, a different one each time.
   const phrase = Math.floor(bar / song.behavior.bars), nth = m.nth || 0, look = { ...l[phrase % 2 ? 1 + (nth + (phrase >> 1)) % (l.length - 1) : 0] }, B = song.behavior;
   look.palette = song.theme[0];
   let dark = 1, blinder = 0, strobe = 0;
   if (m.section === 'build') {
-    const rise = .7 * (1 - Math.exp(-m.beatsIn / 24)), k = isFinite(m.nextIn) ? lerp(rise, 1, clamp(1 - m.nextIn / 12)) : rise; // the end is often known only a few beats ahead
-    look.brightness = B.peak * (.5 + .45 * k); if (k > .6) look.lamps = 'both'; look.zoom = lerp(.6, .25, k); look.size *= lerp(1.1, .4, k); // beams gather and the other lamps join, the peak opens them again if (k >= .75 && B.fill) look.dimmerTempo = 2;
+    look.brightness = B.peak * (.5 + .45 * k); look.zoom = lerp(.6, .25, k); look.size *= lerp(1.1, .4, k); // beams gather, the peak opens them again
+    if (k > .6 && song.looks.drop[0].lamps === 'both') look.lamps = 'both'; if (k >= .75 && B.fill) look.dimmerTempo = 2;
     if (B.dark && m.next === 'drop' && m.nextIn <= 1) dark = 0;
     else if (m.next === 'drop' && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
   }
@@ -271,16 +273,23 @@ function compute(look, m, intensity, rig, area = AREA) {
 
 class Engine {
   constructor() { this.reset(); }
-  reset() { this.key = ''; this.fade = 1; this.from = null; this.last = null; this.info = {}; }
+  reset() { this.key = ''; this.build = null; this.fade = 1; this.from = null; this.last = null; this.info = {}; }
   /* ctl: { auto, scene (look or null), song (songProfile), intensity 0..1, strobeAllowed, blinder, strobe, blackout, area,
      overrides: { spot: { movement, dimmer, gobo, speed, dimmerSpeed, size, spread, offset, depth, dimmerOffset }, beam: same without gobo, color, colors, palette, colorSpeed }, limits: { spot, beam } } */
   step(m, dt, ctl, rig = RIG) {
     if (this.last && this.last.length !== rig.fixtures.length) this.reset();
     let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
     if (ctl.scene) { look = ctl.scene; source = 'scene'; }
-    else if (ctl.auto) { x = autopilot(m, ctl.intensity, ctl.song); look = x.look; source = 'auto';
-      const lit = look.lamps, there = lit !== 'both' && rig.fixtures.some(l => groupOf(profileOf(rig, l)) === lit) && !(ctl.limits && ctl.limits[lit] < .05); // never dark because these lamps are missing or turned down
-      if (there) { look[lit === 'spot' ? 'beam' : 'dimmer'] = 'off'; look.name = (lit === 'spot' ? 'Spots only, ' : 'Washes only, ') + look.name; look.id += lit; } else look.lamps = 'both'; }
+    else if (ctl.auto) {
+      const now = buildUp(m); this.build = m.section !== 'build' ? null : this.build == null ? now : this.build + clamp(now - this.build, -.3 * dt, .3 * dt);
+      x = autopilot(m, ctl.intensity, ctl.song, this.build ?? 0); look = x.look; source = 'auto';
+      const n = { spot: 0, beam: 0 }; rig.fixtures.forEach(l => n[groupOf(profileOf(rig, l))]++);
+      const U = ctl.overrides || {}, lit = look.lamps, other = lit === 'spot' ? 'beam' : 'spot', power = g => n[g] ? ctl.limits ? ctl.limits[g] : 1 : 0, by = g => U[g]?.dimmer;
+      // One kind alone only if that leaves enough light: at least two lamps, not turned down, and nobody switched something else by hand.
+      if (lit !== 'both' && n[lit] > 1 && power(lit) >= Math.min(.25, power(other)) && by(lit) !== 'off' && (!by(other) || by(other) === 'off')) look[lit === 'spot' ? 'beam' : 'dimmer'] = 'off'; else look.lamps = 'both';
+      // If the moving kind is missing or dark, the other one takes over its move.
+      if (power('spot') < .05 && STILL.includes(look.beamMovement) && look.movement !== 'random') look.beamMovement = look.movement; else if (power('beam') < .05 && STILL.includes(look.movement)) look.movement = look.beamMovement;
+      look.name = { both: '', spot: 'Spots only, ', beam: 'Washes only, ' }[look.lamps] + lookName(look); look.id += look.lamps + look.movement + look.beamMovement; }
     else { look = L('base', 'Base light', { colors: ['#ffffff', '#ffcf9a'], dimmer: 'off', beam: 'full', brightness: .4 }); source = 'base'; }
     let ovr = '';
     if (source !== 'scene' && ctl.overrides) { // live overrides replace single building blocks of the autopilot
@@ -289,7 +298,7 @@ class Engine {
       if (B.movement) look.beamMovement = B.movement; if (B.dimmer) look.beam = B.dimmer; look.fx = U;
       ovr = [S.movement, S.dimmer, S.gobo, B.movement, B.dimmer, U.color, U.colors].join();
       const plain = look.colors[0] === look.colors[1], T = ctl.song && ctl.song.theme; // one-color looks need a second color to show an effect
-      if (U.colors) { look.colors = U.colors.slice(0, 2); look.palette = U.palette || ''; if (!U.color && plain) look.color = 'split'; } else if (U.color && U.color !== 'single' && plain && T) look.colors = [T[1], T[2]];
+      if (U.colors) { look.colors = U.colors.slice(0, 2); look.palette = U.palette || ''; if (!U.color && plain && (look.lamps || 'both') === 'both') look.color = 'split'; } else if (U.color && U.color !== 'single' && plain && T) look.colors = [T[1], T[2]];
       if (U.color) look.color = U.color;
     }
     const key = source + look.id + look.colors.join() + ovr, override = ovr !== this.ovr; this.ovr = ovr;
