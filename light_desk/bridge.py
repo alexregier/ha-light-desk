@@ -402,6 +402,7 @@ async def main() -> None:
         await bridge.start()
     jobs = [asyncio.create_task(forever(j)) for j in (bridge.run_engine, bridge.broadcast)]
     await done.wait()
+    bridge.wanted.clear()  # this end is wanted, no error and no restart
     await bridge.stop_engine()
     for job in jobs:
         job.cancel()

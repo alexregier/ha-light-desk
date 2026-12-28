@@ -43,11 +43,12 @@ const tabs = (el, list, current, f) => { const m = a => { for (const b of $(el).
 // Screens
 const SCREENS = [['live', 'Live'], ['effects', 'Effects'], ['song', 'Song'], ['scenes', 'Presets'], ['fixtures', 'Setup']]; let screen = '';
 $('nav').innerHTML = SCREENS.map(([k, n]) => `<a href="#${k}" data-s="${k}">${icon(k)}${n}</a>`).join('');
-const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s === 'fixtures') renderBackup(); fitStage(); };
+const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); setPulse(false); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s === 'fixtures') renderBackup(); fitStage(); };
 addEventListener('hashchange', showScreen);
 // Small stage where the settings matter more than the picture. The button overrules that until the page is closed.
-const sizes = {}; let setupTab = 'patch'; const sizeKey = () => screen === 'fixtures' && setupTab !== 'aim' ? 'setup' : 'show', isCompact = () => sizes[sizeKey()] ?? sizeKey() === 'setup';
-function fitStage() { const v = isCompact(); $('stageWrap').classList.toggle('compact', v); $('compact').innerHTML = icon(v ? 'expand' : 'compact'); } $('compact').onclick = () => { sizes[sizeKey()] = !isCompact(); fitStage(); };
+const sizes = {}; let setupTab = 'patch'; const sizeKey = () => screen === 'fixtures' && setupTab !== 'aim' && !pulse ? 'setup' : 'show', isCompact = () => sizes[sizeKey()] ?? sizeKey() === 'setup';
+function fitStage() { const v = isCompact(); $('stageWrap').classList.toggle('compact', v); $('compact').innerHTML = icon(v ? 'expand' : 'compact'); } const setPulse = v => { pulse = v; press($('pulseBtn'), v); fitStage(); }; $('pulseBtn').onclick = () => setPulse(!pulse);
+$('compact').onclick = () => { sizes[sizeKey()] = !isCompact(); fitStage(); };
 // Look around: drag the stage, or pick a view
 const showView = () => { for (const b of $('views').children) press(b, Stage.VIEWS[b.dataset.v].every((x, i) => Math.abs(x - bu.view[i]) < 1)); }, turn = (a, e) => { bu.setView(a, e); showView(); };
 $('views').innerHTML = [['front', 'Front'], ['angle', '3D'], ['top', 'Top']].map(([v, n]) => `<button data-v="${v}">${n}</button>`).join(''); showView(); $('views').onclick = e => { const b = e.target.closest('button'); if (b) { turn(...Stage.VIEWS[b.dataset.v]); save(); } };
@@ -188,7 +189,7 @@ $('presets').innerHTML = Object.entries(PRESETS).map(([k, [n, c]]) => `<button d
 const knownSong = () => ['tap', 'bridge'].includes(pl.kind) || pl.kind === 'file' ? Music.lookUp(pl.song) : null;
 const measured = () => knownSong()?.character || (pl.kind === 'tap' ? null : pl.kind === 'bridge' ? heard().character : pl.plan.character);
 function refreshSong() { const w = DeskState.cleanChoice(choice());
-  song = DeskState.profileFor(pl.song, { bpm: bpmNow(), character: measured() }, songs, taste); en.key = ''; $('songname').textContent = pl.song;
+  song = DeskState.profileFor(pl.song, { ...(pl.kind === 'bridge' ? heard() : {}), bpm: bpmNow(), character: measured() }, songs, taste); en.key = ''; $('songname').textContent = pl.song;
   for (const b of $('themes').children) press(b, !w.custom && b.dataset.t === song.theme[0]); press($('themeAuto'), !w.custom && !w.theme); press($('custom'), !!w.custom); $('customColors').hidden = !w.custom; if (w.custom) w.custom.forEach((c, i) => $('t' + i).value = c);
   for (const [k, [, lo, hi]] of Object.entries(CHARACTER)) { const v = song.character[k]; if (document.activeElement !== $('c-' + k)) $('c-' + k).value = v * 100; fader('c-' + k); $('d-' + k).textContent = v < .35 ? lo : v > .65 ? hi : ''; }
   for (const b of $('presets').children) press(b, !!w.character && Object.keys(CHARACTER).every(k => Math.abs(PRESETS[b.dataset.v][1][k] - song.character[k]) < .006));
@@ -288,7 +289,7 @@ const SHARED = {
 }, SAVED = ['scenes', 'rig', 'songs', 'taste']; // big ones, only compared after a change
 /* Add-on: settings are shared by all devices, and the add-on computes the light for the lamps from the same values.
    Changes are numbered. Until the add-on confirms one, values from others for the same setting are older and ignored. */
-const NOBODY = { hold: -1, blinder: false, strobe: false }; let others = NOBODY, synced = null, online = false, off = false, sent = 0, lastSync = 0, lastLive = '', liveAt = 0, serverDmx = null; const unconfirmed = {};
+const NOBODY = { hold: -1, blinder: false, strobe: false }; let pulse = false, others = NOBODY, synced = null, online = false, off = false, sent = 0, lastSync = 0, lastLive = '', liveAt = 0, serverDmx = null; const unconfirmed = {};
 const readShared = k => JSON.stringify(SHARED[k][0]()), send = o => { if (pl.ws?.readyState === 1) pl.ws.send(JSON.stringify(o)); };
 pl.onDesk = m => {
   if (m.closed) { online = false; serverDmx = null; others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
@@ -297,7 +298,7 @@ pl.onDesk = m => {
   if (m.doc) { const first = !synced; synced = synced || {}; online = true; for (const k in SHARED) if (k in m.doc && !(k in unconfirmed) && JSON.stringify(m.doc[k]) !== synced[k] && (first || readShared(k) === synced[k])) { const before = k === 'scenes' ? JSON.stringify(scenes[slot]) : ''; SHARED[k][1](m.doc[k]); synced[k] = readShared(k); const show = SHARED[k][2]; if (show) k === 'scenes' && before === JSON.stringify(scenes[slot]) ? renderPads() : later(k, show); } changed = true; }
 };
 function syncDesk(now, onAim) { if (!online) return;
-  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, aim: onAim ? [aimed, +jog.pan.toFixed(2), +jog.tilt.toFixed(2)] : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
+  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, pulse, aim: onAim ? [aimed, +jog.pan.toFixed(2), +jog.tilt.toFixed(2)] : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
   if (l !== lastLive ? now - liveAt > 40 : now - liveAt > 2000) { lastLive = l; liveAt = now; send({ live: JSON.parse(l) }); }
   if (now - lastSync < 80) return; lastSync = now; let set = null; for (const k in SHARED) { if (!changed && SAVED.includes(k)) continue; const v = readShared(k); if (v !== synced[k]) { synced[k] = v; (set = set || {})[k] = JSON.parse(v); } } changed = false; if (set) { sent++; for (const k in set) unconfirmed[k] = sent; send({ set, n: sent }); } }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { store(); lastLive = ''; send({ live: {} }); } });
@@ -307,7 +308,7 @@ let sureTimer; $('power').onclick = () => { const b = $('power'); if (b.dataset.
 let lastTime = performance.now(), frameCount = 0;
 const frame = () => { const now = performance.now(), dt = Math.min(.1, (now - lastTime) / 1000); lastTime = now; if (off) return; runWaiting();
   const m = pl.state(offset / 1000), fx = en.step(m, dt, { auto, song, area, overrides, limits, scene: preview ? scenes[slot] : held >= 0 ? scenes[held] : others.hold >= 0 ? scenes[others.hold] : active >= 0 ? scenes[active] : null, intensity: intensity / 100, strobeAllowed: strobeOk, blinder: flash.blinder || others.blinder, strobe: flash.strobe || others.strobe, blackout: flash.blackout }, rig);
-  const pos = solver.step(fx, rig, LightEngine.profileOf, dt), onAim = aiming && screen === 'fixtures'; if (onAim) aimStep(fx, pos, dt); syncDesk(now, onAim);
+  const pos = solver.step(fx, rig, LightEngine.profileOf, dt), onAim = aiming && screen === 'fixtures'; if (onAim) aimStep(fx, pos, dt); if (pulse || others.pulse) DeskState.pulseFx(fx, m.beat, rig, { blackout: flash.blackout, limits }); syncDesk(now, onAim);
   bu.outline = onAim && aimFrame() ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * Stage.AREA_X, y * Stage.AREA_Y, 0]) : null;
   bu.draw(fx, solver.rays(rig, LightEngine.profileOf, bu.lamps, Stage.AREA_X, Stage.AREA_Y), flash.blackout || onAim ? 0 : en.info.blinder * Math.max(limits.spot, limits.beam), now / 1000); animateIcons(m.beat);
   if (screen === 'effects' && effectTab === 'area') { const pk = $('dots').children; fx.forEach((f, i) => { if (pk[i]) { pk[i].style.left = (f.pan + 1) * 50 + '%'; pk[i].style.top = (f.tilt + 1) * 50 + '%'; pk[i].style.opacity = .3 + .7 * f.dim; } }); }
@@ -323,7 +324,7 @@ tabs('fgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash
 tabs('stabs', [['color', 'Color', 'color'], ['movement', 'Move', 'movement'], ['dimmer', 'Dimmer', 'dimmer'], ['gobo', 'Gobo', 'gobo'], ['more', 'Speed', 'tempo']], sceneTab, v => { sceneTab = v; renderScene(); });
 tabs('sgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash', 'beam']], presetGroup, v => { presetGroup = v; renderScene(); });
 tabs('songtabs', [['look', 'Look', 'eye'], ['character', 'Character', 'dimmer'], ['colors', 'Colors', 'color']], 'look', v => document.querySelectorAll('[data-o-tab]').forEach(e => e.hidden = e.dataset.oTab !== v));
-tabs('ltabs', [['patch', 'Fixtures', 'fixtures'], ['aim', 'Limits', 'area'], ['profile', 'Profile', 'edit'], ['dmx', 'DMX', 'numbers'], ['general', 'General', 'tempo']], setupTab, v => { setupTab = v; document.querySelectorAll('[data-l-tab]').forEach(e => e.hidden = e.dataset.lTab !== v); $('rigUndo').hidden = v === 'dmx' || v === 'general'; renderBackup(); aiming = v === 'aim'; tracing = false; if (aiming) pickCorner(corner); fitStage(); });
+tabs('ltabs', [['patch', 'Fixtures', 'fixtures'], ['aim', 'Limits', 'area'], ['profile', 'Profile', 'edit'], ['dmx', 'DMX', 'numbers'], ['general', 'General', 'tempo']], setupTab, v => { setupTab = v; document.querySelectorAll('[data-l-tab]').forEach(e => e.hidden = e.dataset.lTab !== v); setPulse(false); $('rigUndo').hidden = v === 'dmx' || v === 'general'; renderBackup(); aiming = v === 'aim'; tracing = false; if (aiming) pickCorner(corner); fitStage(); });
 setStrobe(strobeOk); fader('st', intensity); fader('of', offset); showLimits();
 setLatch(latch); setAuto(auto); $('memNote').textContent = `Character, colors and ratings are remembered in ${window.BRIDGE ? 'the add-on' : 'this browser'}.`; $('power').innerHTML = icon('power'); refreshSong(); renderScene(); renderTimeline(); renderArea(); renderEffects(); renderOverrides(); rigChanged(); showScreen();
 if (window.BRIDGE) { $('source').prepend(new Option('Music Assistant', 'bridge')); $('source').value = 'bridge'; pl.switchTo('bridge'); pl.play(); renderTimeline(); refreshSong(); pl.connect(bridgeChanged); bridgeChanged(); } else pl.seek(26 * 60 / 124); if (!window.BRIDGE && !matchMedia('(prefers-reduced-motion:reduce)').matches) pl.play(); renderTransport(); loop();

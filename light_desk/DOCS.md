@@ -36,5 +36,5 @@ Under Setup, Limits, save four corners for each lamp: back left, back right, fro
 ## If something is wrong
 
 - **Player does not appear:** look at the add-on log. Home Assistant and Music Assistant must be on the same network, and Music Assistant should be version 2.11 or newer.
-- **Light is early or late:** move "Light timing" under Setup, General.
+- **Light is early or late:** under Setup, General, play a song with a clear drum, turn on "Flash on every beat" and move "Light timing" until flash and drum are one.
 - **Nothing is playing:** music must go to the group, not to the Sonos speaker directly.

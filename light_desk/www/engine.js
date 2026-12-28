@@ -114,8 +114,9 @@ const TRAITS = {
 const WEIGHTS = { movement: [1.3, .9, .7, .6], dimmer: [1.6, .9, .7, .5], gobo: [.7, 1, .8, .6], theme: [.7, .9, 1.3, .5] };
 const SECTION_ENERGY = { calm: e => .5 * e, build: e => .15 + .65 * e, drop: e => Math.min(1, .1 + .95 * e), outro: e => .35 * e };
 
+const LISTENING = ['Listening', '#ffd9a8', '#ffffff', '#ffffff'];
 /* Light profile of a song. Every choice is scored against the character; chance only picks between equally fitting options.
-   choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character? }
+   choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character?, theme?, listening? }
    taste = { 'movement:fan': -3 to 3, ... } learned from ratings. */
 function songProfile(key, choice = {}, features = {}, taste = {}) {
   const v = choice.variant | 0, r = rng(hashS(key + '#' + v)), bpm = features.bpm || 120;
@@ -123,8 +124,10 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   const edge = clamp(c.hardness * (1.1 - .3 * c.valence) - .25 * soft), playful = clamp(c.danceability * (.15 + .95 * c.valence) - .35 * edge), grand = clamp(.25 + .75 * c.dynamics - .3 * edge);
   const rate = (kind, name, target) => -TRAITS[kind][name].reduce((a, t, i) => a + WEIGHTS[kind][i] * (t - target[i]) ** 2, 0) + .07 * (taste[kind + ':' + name] || 0);
   const choose = (kind, target, names, used = []) => { const l = names.map(n => [n, rate(kind, n, target) - (used.includes(n) ? .22 : 0)]).sort((a, b) => b[1] - a[1]), top = l.filter(x => x[1] > l[0][1] - .07).slice(0, 4); return top[Math.floor(r() * top.length)][0]; };
-  const auto = choose('theme', [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], THEMES.map(t => t[0]));
-  const t = choice.custom ? ['Custom colors', ...choice.custom] : THEMES.find(x => x[0] === (choice.theme || auto)) || THEMES[0];
+  const found = choose('theme', [c.energy, edge, c.valence, clamp(.12 + .3 * soft + .5 * c.valence)], THEMES.map(t => t[0]));
+  // The colors belong to the song: once chosen they stay (features.theme), however the measurement develops. Until the first one it stays warm white.
+  const auto = features.theme || found, t = choice.custom ? ['Custom colors', ...choice.custom] : !choice.theme && features.listening ? LISTENING : THEMES.find(x => x[0] === (choice.theme || auto)) || THEMES[0];
+  const accent = choice.custom || Math.min(...rgb(t[3])) > 150 ? 3 : 2; // the third color only if it is close to white, so no look falls out of the two main colors
   const colorful = clamp(.2 + .7 * playful + .25 * c.valence - .5 * edge), behavior = {
     blinder: c.energy < .45 || soft > .65 ? 0 : clamp((c.energy - .35) * 1.3 + .3 * c.dynamics), dark: c.energy > .5 && c.dynamics > .28, fill: c.energy > .55 && soft < .5,
     bars: c.hardness > .7 && c.dynamics < .4 ? 16 : playful > .6 || c.energy > .9 ? 4 : c.energy < .4 ? 16 : 8, // how long a look stays
@@ -144,21 +147,21 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
       const want = lerp(16, 210, e ** 1.5); o.tempo = [.25, .5, 1, 2].filter(x => bpm * x < 235).reduce((a, x) => Math.abs(Math.log(bpm * x / want)) < Math.abs(Math.log(bpm * a / want)) ? x : a);
       o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * { calm: .6, build: .8, drop: 1, outro: .45 }[section];
       o.twoTone = playful > .45 && r() < playful - .2;
-      // Never more than two colors at once. Dark, hard and quiet songs often use a single one.
-      const single = r() > colorful + (section === 'drop' ? .35 : 0), main = section === 'drop' && i % 2 ? 2 : 1, pair = single ? [main, main] : section === 'drop' ? [[1, 2], [2, 1], [1, 3], [3, 1], [2, 3]][i] : [[1, 2], [2, 1], [1, 3]][i];
+      // Color 1 runs through the whole song, with color 2, alone, or for a moment with white. Hard peaks may turn white completely.
+      const single = r() > colorful + (section === 'drop' ? .35 : 0), pair = section === 'drop' && i === 4 && accent === 3 && edge > .45 ? [3, 3] : single ? [1, 1] : section === 'drop' ? [[1, 2], [2, 1], [1, accent], [2, 1], [1, 2]][i] : [[1, 2], [2, 1], [1, accent]][i];
       o.colors = pair.map(k => t[k]); o.color = pair[0] === pair[1] ? 'single' : e > .6 && r() < playful * .7 ? (r() < .5 ? 'bar' : 'alternate') : grand > .6 && edge < .35 && r() < .6 ? (r() < .5 ? 'blend' : 'gradient') : 'split';
       l.push(L(section + i, (o.dimmer === 'off' ? 'Wash only, ' + LABELS[o.beamMovement] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo])), o));
     }
   }
   const speed = { .25: 'quarter speed', .5: 'half speed', 1: 'normal speed', 2: 'double speed' }[looks.drop[0].tempo], reasons = [
     [c.energy < .4 ? 'Low energy' : c.energy < .75 ? 'Medium energy' : 'High energy', `${speed} at the peaks, up to ${Math.round(behavior.peak * 100)}% brightness`],
-    [c.valence < .35 ? 'Dark mood' : c.valence < .65 ? 'Neutral mood' : 'Happy mood', choice.custom || choice.theme ? `would suggest ${auto}, you chose ${t[0]}` : `${t[0]} colors`],
+    [c.valence < .35 ? 'Dark mood' : c.valence < .65 ? 'Neutral mood' : 'Happy mood', choice.custom || choice.theme ? `would suggest ${auto}, you chose ${t[0]}` : t === LISTENING ? 'still listening, colors follow after a few seconds' : `${t[0]} colors`],
     [edge > .6 ? 'Hard sound' : edge > .3 ? 'Some punch' : 'Soft sound', edge > .6 ? 'sharp patterns, few colors' : edge > .3 ? 'clear beats, open beams' : 'round patterns and gentle fades'],
     [playful > .55 ? 'Playful groove' : 'Straight feel', playful > .55 ? 'changing pairs, more colors' : 'regular, clear layouts'],
     [c.dynamics > .28 ? 'Clear contrast' : 'Little contrast', (behavior.dark ? 'dark moment before the peak' : 'no dark moment') + (behavior.blinder ? `, blinder at ${Math.round(behavior.blinder * 100)}%` : ', no blinder')],
     ['Looks change', `every ${behavior.bars} bars`],
   ];
-  return { key, theme: t, auto, character: c, behavior, looks, reasons };
+  return { key, theme: t, auto, found, character: c, behavior, looks, reasons };
 }
 
 function autopilot(m, intensity, song) {

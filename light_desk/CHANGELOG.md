@@ -3,6 +3,8 @@
 ## 0.4.2
 
 - Heads no longer turn on the spot. Circles stay to one side of the point straight below a lamp, other movements cross it with tilt alone.
+- A song keeps its colors from start to end. A new song starts in warm white until it has been measured, the next time it starts in its colors.
+- Setup, General: "Flash on every beat" helps to set the light timing.
 
 ## 0.4.1
 
