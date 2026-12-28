@@ -24,6 +24,8 @@ const THEMES = [
 // s = place in the room (-1 left, 1 right), b = beats times speed. Returns sideways swing and depth from -1 to 1.
 const noise1 = (a, b) => hash(Math.floor(a) * 97 + Math.round(b * 40)) / 2147483648 - 1;
 const side = s => s < 0 ? -1 : 1;
+/* A point directly below a lamp has no pan direction. Circling around it, or passing close by, makes the head turn on the spot.
+   So circles stay to one side of it, and lines go straight through it, where tilt alone does the work. Every lamp has its own such point (0, 0). */
 /* o (optional): size = range of the motion, spread = distance between the fixtures (1 = as designed),
    offset = how far the fixtures run apart in time, 0 = together, 1 = one full round spread over the row */
 const OFFSET = { circle: .5, eight: .32, wave: .95, breathe: .45 }; // built in, all others 0
@@ -32,13 +34,13 @@ const MOVES = {
   still:  (s, b, o = NEUTRAL) => [s * .55 * o.spread, 0],
   center: (s, b, o = NEUTRAL) => [-s * .75 * o.spread, .1],
   fan:    (s, b, o = NEUTRAL) => [s * (.12 + .88 * o.size * (.5 - .5 * Math.cos(TAU * b / 16 + phase('fan', s, o)))), .25],
-  circle: (s, b, o = NEUTRAL) => { const a = Math.PI * (1 - Math.cos(TAU * b / 24)) + phase('circle', s, o); return [s * .35 * o.spread + .45 * o.size * Math.cos(a), .6 * o.size * Math.sin(a)]; }, // one turn there, one back, pan cannot turn forever
-  eight:  (s, b, o = NEUTRAL) => { const p = phase('eight', s, o); return [s * .3 * o.spread + .55 * o.size * Math.sin(TAU * b / 16 + p), .5 * o.size * Math.sin(TAU * b / 8 + 2 * p)]; },
-  wave:   (s, b, o = NEUTRAL) => { const a = Math.sin(TAU * b / 8 + phase('wave', s, o)) * o.size; return [s * .5 * o.spread + .3 * a, .7 * a]; },
+  circle: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('circle', s, o), z = .32 * o.size; return [s * .35 * o.spread + z * Math.cos(a), Math.max(.42, z + .06) + z * Math.sin(a)]; },
+  eight:  (s, b, o = NEUTRAL) => { const p = phase('eight', s, o); return [.55 * o.size * Math.sin(TAU * b / 16 + p), .5 * o.size * Math.sin(TAU * b / 8 + 2 * p)]; },
+  wave:   (s, b, o = NEUTRAL) => { const a = Math.sin(TAU * b / 8 + phase('wave', s, o)) * o.size; return [.4 * a, .7 * a]; },
   cross:  (s, b, o = NEUTRAL) => [-s * .9 * o.size * Math.cos(TAU * b / 16 + phase('cross', s, o)), .35],
-  sweep:  (s, b, o = NEUTRAL) => [.75 * o.size * Math.sin(TAU * b / 16 + phase('sweep', s, o)), .15],
-  mirror: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('mirror', s, o); return [side(s) * (.45 * o.spread + .4 * o.size * Math.sin(a)), .4 * o.size * Math.cos(a)]; },
-  steps:  (s, b, o = NEUTRAL) => { const k = Math.floor(b / 2 + phase('steps', s, o) / TAU * 4); return [[-.7, .1, .7, -.2][mod(k, 4)] * side(s) * o.size + s * .2 * o.spread, [.5, -.4][mod(k, 2)] * o.size]; },
+  sweep:  (s, b, o = NEUTRAL) => [.75 * o.size * Math.sin(TAU * b / 16 + phase('sweep', s, o)), 0], // straight through the middle needs no pan at all
+  mirror: (s, b, o = NEUTRAL) => { const a = TAU * b / 8 + phase('mirror', s, o); return [side(s) * (.5 * o.spread + .35 * o.size * Math.sin(a)), .4 * o.size * Math.cos(a)]; },
+  steps:  (s, b, o = NEUTRAL) => { const k = Math.floor(b / 2 + phase('steps', s, o) / TAU * 4); return [[-.7, .45, .7, -.45][mod(k, 4)] * side(s) * o.size, [.3, .25, -.3, -.25][mod(k, 4)] * o.size]; },
   random: (s, b, o = NEUTRAL) => [noise1(b / 4, s) * o.size, noise1(b / 4 + 500, s) * .7 * o.size],
 };
 /* Color effects: 0 = color 1, 1 = color 2, or { hue } for the rainbow. i of n = place in the row, k of m = place in its group.
@@ -57,7 +59,7 @@ const COLORS = {
 const hue = h => [5, 3, 1].map(n => { const k = (n + h * 6) % 6; return 255 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
 const colorAt = (kind, x, c) => { let m = (COLORS[kind] || COLORS.split)(x); if (m.hue !== undefined) return hue(m.hue); if (x.stepped) m = Math.round(m); return c[0].map((v, j) => lerp(v, c[1][j], m)); };
 /* Which settings make a difference for an effect. Unknown effect (automatic): all of them */
-const SETTINGS = { movement: { still: ['spread'], center: ['spread'], fan: ['size', 'offset'], circle: ['size', 'spread', 'offset'], eight: ['size', 'spread', 'offset'], wave: ['size', 'spread', 'offset'], cross: ['size', 'offset'], sweep: ['size', 'offset'], mirror: ['size', 'spread', 'offset'], steps: ['size', 'spread', 'offset'], random: ['size'], '': ['size', 'spread', 'offset'] },
+const SETTINGS = { movement: { still: ['spread'], center: ['spread'], fan: ['size', 'offset'], circle: ['size', 'spread', 'offset'], eight: ['size', 'offset'], wave: ['size', 'offset'], cross: ['size', 'offset'], sweep: ['size', 'offset'], mirror: ['size', 'spread', 'offset'], steps: ['size', 'offset'], random: ['size'], '': ['size', 'spread', 'offset'] },
   dimmer: { full: [], off: [], breathe: ['depth', 'dimmerOffset'], pulse: ['depth', 'dimmerOffset'], double: ['depth', 'dimmerOffset'], '': ['depth', 'dimmerOffset'] } };
 /* Nothing may flash faster than 4.5 times a second unless strobe is allowed: too fast effects run at half or quarter speed */
 const FLASHES = { double: 2, sparkle: 2 }; // per beat, all others 1

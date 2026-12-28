@@ -269,14 +269,14 @@ $('corners').onclick = e => { const b = e.target.closest('button'); if (b) pickC
 $('cornerSave').onclick = () => { editRig(() => { const l = aimFix(); l.frame = l.frame || [null, null, null, null]; l.frame[corner] = [+jog.pan.toFixed(3), +jog.tilt.toFixed(3)]; }); const n = nextOpen(); if (n >= 0) pickCorner(n); else renderAim(); };
 $('jogs').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d?.step) return; tracing = false; const s = +d.step; setJog(jog.pan + (d.axis === 'pan' ? s : 0), jog.tilt + (d.axis === 'tilt' ? s : 0)); renderAim(); };
 $('jogs').innerHTML = ['pan', 'tilt'].map(a => `<div class="jog">${icon(a)}<b>${a === 'pan' ? 'Pan' : 'Tilt'}</b><output id="${a}Value"></output>${[-10, -1, -.1, .1, 1, 10].map(s => `<button data-axis="${a}" data-step="${s}" aria-label="${a} ${s} degrees">${s > 0 ? '+' : '−'}${Math.abs(s)}</button>`).join('')}</div>`).join('');
-let mapDrag = false; const moveOnMap = e => { const r = $('aimMap').getBoundingClientRect(), x = ((e.clientX - r.left) / r.width * 2 - 1) * MAP, y = ((e.clientY - r.top) / r.height * 2 - 1) * MAP, q = LightEngine.Aim.solve([x, y, 1], jog, aimProfile(), 9); setJog(q.pan, q.tilt); drawBeam(jog); };
+let mapDrag = false; const moveOnMap = e => { const r = $('aimMap').getBoundingClientRect(), x = ((e.clientX - r.left) / r.width * 2 - 1) * MAP, y = ((e.clientY - r.top) / r.height * 2 - 1) * MAP, q = LightEngine.Aim.solve([x, y, 1], jog, aimProfile(), 9, null, true); setJog(q.pan, q.tilt); drawBeam(jog); };
 $('aimMap').addEventListener('pointerdown', e => { try { $('aimMap').setPointerCapture(e.pointerId); } catch (x) {} mapDrag = true; if (tracing) { tracing = false; renderAim(); } moveOnMap(e); });
 $('aimMap').addEventListener('pointermove', e => { if (mapDrag) moveOnMap(e); }); for (const t of ['pointerup', 'pointercancel']) $('aimMap').addEventListener(t, () => mapDrag = false);
 $('trace').onclick = () => { tracing = !tracing; traceTime = 0; renderAim(); };
 $('aimClear').onclick = () => { editRig(() => aimFix().frame = null); pickCorner(0); };
 $('aimCopy').onclick = () => { editRig(() => aimFix().frame = clone(rig.fixtures[aimed - 1].frame)); pickCorner(0); };
 /* While aiming: one white beam, everything else dark, straight from the jog position */
-const aimStep = (fx, pos, dt) => { const l = aimFix(), p = aimProfile(), F = tracing && aimFrame(); if (F) { traceTime = (traceTime + dt / 3) % 4; const k = traceTime | 0, f = (traceTime % 1) * 2 - 1, q = LightEngine.Aim.solve(F.at(...[[f, -1], [1, f], [-f, 1], [-1, -f]][k]), jog, p, dt); jog = { pan: q.pan, tilt: q.tilt }; drawBeam(jog); }
+const aimStep = (fx, pos, dt) => { const l = aimFix(), p = aimProfile(), F = tracing && aimFrame(); if (F) { traceTime = (traceTime + dt / 3) % 4; const k = traceTime | 0, f = (traceTime % 1) * 2 - 1, q = LightEngine.Aim.solve(F.at(...[[f, -1], [1, f], [-f, 1], [-1, -f]][k]), jog, p, dt, null, true); jog = { pan: q.pan, tilt: q.tilt }; drawBeam(jog); }
   DeskState.aimFx(fx, pos, aimed, jog, p, { blackout: flash.blackout, limits }); };
 
 // Every shared setting: read, store, show

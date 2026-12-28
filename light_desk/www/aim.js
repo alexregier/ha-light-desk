@@ -30,19 +30,24 @@ function defaultCorners(l, p) {
 }
 const saved = l => makeFrame(l.frame), frameOf = (l, p) => saved(l) || makeFrame(defaultCorners(l, p));
 
-/* Pan and tilt for a beam direction. Two pan positions half a turn apart reach the same line, so pan takes the nearer one and tilt changes sides.
-   Close to straight down pan hardly matters and is slowed, which avoids sudden turns. */
-function solve(d, prev, p, dt, F) {
+/* Pan and tilt for a beam direction. The same line can be reached with many motor positions: pan half a turn further with tilt to the other side,
+   or a full turn further. Pan takes the nearest one.
+   Near straight down that is not enough: a beam that passes just beside this point would force the head through half a turn for almost no visible change.
+   So pan only turns as far as needed to keep the beam within a few degrees, a bit more while it moves fast, and corrects the rest slowly. */
+const MISS = 5, MISS_MOVING = .16, SETTLE = 30; // degrees, extra degrees per degree/s of beam speed, degrees/s
+function solve(d, prev, p, dt, F, exact) { // exact: always on the point, for setting the room limits
   if (prev && !(Number.isFinite(prev.pan) && Number.isFinite(prev.tilt))) prev = null;
-  const r = Math.hypot(d[0], d[1]), theta = Math.atan2(r, d[2]) / R, most = p.panRange / 2; let pan = prev ? prev.pan : 0;
+  const r = Math.hypot(d[0], d[1]), theta = Math.atan2(r, d[2]) / R, most = p.panRange / 2, m = Math.hypot(r, d[2]) || 1, u = d.map(x => x / m); let pan = prev ? prev.pan : 0, speed = 0;
+  if (prev && prev.u && dt > 0) speed = lerp(prev.speed || 0, Math.acos(clamp(dot(u, prev.u), -1, 1)) / R / dt, clamp(dt * 8, 0, 1));
   if (r > 1e-9) { const phi = Math.atan2(d[1], d[0]) / R; let best = null, cost = Infinity;
     for (let k = -5; k <= 5; k++) { const x = phi + k * 180; if (Math.abs(x) > most) continue; const c = Math.abs(x - pan) + .12 * Math.abs(x); if (c < cost) { cost = c; best = x; } }
     if (best === null) best = clamp(Math.abs(phi) > 90 ? phi - Math.sign(phi) * 180 : phi, -most, most); // small motor range: as close as possible
-    { const max = prev ? 270 * dt * clamp(theta / 8, 0, 1) : Infinity; pan += clamp(best - pan, -max, max); } }
+    if (!prev) pan = best; else { const miss = exact ? 0 : Math.sin(Math.min(MISS + MISS_MOVING * speed, 25) * R), free = theta > 90 ? 0 : Math.asin(Math.min(1, miss / Math.sin(theta * R))) / R, way = best - pan, size = Math.abs(way);
+      pan += Math.sign(way) * Math.min(size, Math.max(Math.min(size - free, 270 * dt), SETTLE * dt * clamp(theta / 15, 0, 1))); } }
   let tilt = Math.atan2(d[0] * Math.cos(pan * R) + d[1] * Math.sin(pan * R), d[2]) / R; if (prev) tilt = prev.tilt + clamp(tilt - prev.tilt, -240 * dt, 240 * dt);
   tilt = clamp(tilt, -p.tiltRange / 2, p.tiltRange / 2);
   if (F && F.below && !F.inside(pan, tilt)) { let a = 0, b = 1; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (F.inside(pan, tilt * m)) a = m; else b = m; } tilt *= a; } // while pan is still turning, stay in the frame
-  return { pan, tilt };
+  return { pan, tilt, u, speed };
 }
 class Solver {
   constructor() { this.reset(); }
