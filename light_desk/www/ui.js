@@ -204,7 +204,7 @@ $('variant').onclick = () => setChoice({ variant: (choice().variant | 0) + 1 });
 // Ratings: what is on stage right now becomes more or less likely, in every song
 let ratingTimer; const ratingNote = t => { $('tasteNote').textContent = t; clearTimeout(ratingTimer); ratingTimer = setTimeout(() => $('tasteNote').textContent = '', 5000); };
 const rateLook = d => { const l = en.info.look; if (en.info.source !== 'auto' || !l) { ratingNote('Ratings work while the autopilot is running.'); return; }
-  const keys = ['movement:' + l.movement, 'dimmer:' + l.dimmer, 'gobo:' + l.gobo, 'movement:' + l.beamMovement, 'dimmer:' + l.beam]; if (!choice().theme && !choice().custom) keys.push('theme:' + song.theme[0]);
+  const keys = ['lamps:' + l.lamps]; if (l.dimmer !== 'off') keys.push('movement:' + l.movement, 'dimmer:' + l.dimmer, 'gobo:' + l.gobo); if (l.beam !== 'off') keys.push('movement:' + l.beamMovement, 'dimmer:' + l.beam); if (!choice().theme && !choice().custom) keys.push('theme:' + song.theme[0]);
   for (const k of new Set(keys)) { const [a, b] = k.split(':'); if (LightEngine.TRAITS[a][b]) taste[k] = clamp((taste[k] || 0) + d, -3, 3); }
   if (d < 0) setChoice({ variant: (choice().variant | 0) + 1 }); else { refreshSong(); save(); } ratingNote(d > 0 ? 'Noted. You will see more like this.' : 'Noted. Here is another fitting variant.'); };
 $('fits').onclick = () => rateLook(1); $('fitsNot').onclick = () => rateLook(-1); $('tasteReset').onclick = () => { taste = {}; refreshSong(); save(); ratingNote('Your ratings are cleared.'); };

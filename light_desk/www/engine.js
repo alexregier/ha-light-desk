@@ -111,10 +111,38 @@ const TRAITS = {
   // Themes: [energy, edge, happy, warm]
   theme: { Ember: [.7, .5, .6, 1], Ocean: [.45, .15, .4, .1], 'Neon night': [.85, .5, .6, .4], Carnival: [.8, .15, 1, .8], Forest: [.25, 0, .6, .5], Ice: [.35, .35, .25, 0], Cherry: [.6, .3, .7, .7], Lagoon: [.6, .1, .9, .6], Dusk: [.3, .1, .3, .7], Acid: [.95, .75, .65, .3], Rose: [.2, 0, .65, .8], Midnight: [.35, .25, .1, .15], Amber: [.25, 0, .65, 1], 'Blood moon': [.9, 1, .1, .7], Aurora: [.7, .15, .5, .25], White: [.75, .9, .25, .4] },
 };
+TRAITS.lamps = { both: [], spot: [], beam: [] }; // which lamps are lit, only rated, see pickLamps
 const WEIGHTS = { movement: [1.3, .9, .7, .6], dimmer: [1.6, .9, .7, .5], gobo: [.7, 1, .8, .6], theme: [.7, .9, 1.3, .5] };
 const SECTION_ENERGY = { calm: e => .5 * e, build: e => .15 + .65 * e, drop: e => Math.min(1, .1 + .95 * e), outro: e => .35 * e };
 
+const KINDS = { spot: 'spots', beam: 'washes' };
 const LISTENING = ['Listening', '#ffd9a8', '#ffffff', '#ffffff'];
+/* Not every look needs all lamps. Soft songs and parts get washes alone, hard and sparse ones spots alone. Peaks start with everything.
+   Sets look.lamps to 'both', 'spot' or 'beam' and returns whether the whole song uses one kind. */
+function pickLamps(looks, c, edge, r, taste, listening) {
+  const like = x => .1 * (taste['lamps:' + x] || 0), spots = clamp(1.4 * edge - .15 - .3 * c.acousticness + like('spot') - like('beam')), whole = !listening && c.energy < .4 && c.dynamics < .35 && like('both') <= 0, kind = r() < spots ? 'spot' : 'beam';
+  for (const [section, l] of Object.entries(looks)) {
+    const share = { calm: .6, build: .35, drop: .2, outro: .6 }[section] + .3 * (.5 - c.energy) + .25 * c.dynamics * (section === 'drop' ? -1 : 1) + like('spot') / 2 + like('beam') / 2 - like('both');
+    l.forEach((o, i) => { const alone = r() < share, x = r() < spots ? 'spot' : 'beam'; // always two draws, so a rating changes as little as possible
+      o.lamps = listening ? 'both' : whole ? kind : alone && !(section === 'drop' && (i === 0 || i === l.length - 1)) ? x : 'both'; });
+  }
+  return whole;
+}
+
+/* One kind of lamp moves, the other holds a position: that reads as one clear picture. Everything moves together only at big moments.
+   Lamps with a busy pattern rather hold still. Returns nothing, sets movement and beamMovement. */
+const BUSY = ['double', 'chase', 'bounce', 'alternate', 'sparkle'], STILL = ['still', 'center'];
+function pickMovers(looks, c, edge, r) {
+  for (const [section, l] of Object.entries(looks)) l.forEach((o, i) => {
+    const big = section === 'drop' && i === 0, x = r(), y = r(), pose = STILL[r() < .6 ? 0 : 1], none = { calm: .15, build: .1, drop: 0, outro: .2 }[section] + .3 * edge;
+    const all = section === 'drop' ? clamp(.15 + .55 * (c.energy - .4) + (big ? .35 : 0)) : .1 * c.energy;
+    if (x < none && !big) { o.movement = pose; o.beamMovement = pose; return; }
+    if (x > 1 - all && o.lamps === 'both') { if (y < .6 && o.movement !== 'random') o.beamMovement = o.movement; return; } // often the same move for the whole row
+    const spots = o.lamps !== 'both' ? o.lamps === 'spot' : y < (BUSY.includes(o.dimmer) ? .35 : BUSY.includes(o.beam) ? .9 : .7);
+    if (spots) o.beamMovement = pose; else o.movement = pose;
+  });
+}
+
 /* Light profile of a song. Every choice is scored against the character; chance only picks between equally fitting options.
    choice = { theme: name | '', custom: [3 hex colors] | null, variant, character: {...} | null }, features = { bpm, character?, theme?, listening? }
    taste = { 'movement:fan': -3 to 3, ... } learned from ratings. */
@@ -133,25 +161,33 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
     bars: c.hardness > .7 && c.dynamics < .4 ? 16 : playful > .6 || c.energy > .9 ? 4 : c.energy < .4 ? 16 : 8, // how long a look stays
     fade: lerp(6, 1, c.energy), peak: lerp(.6, 1, clamp(c.energy * 1.2)), reach: lerp(.55, 1, clamp(.6 * c.energy + .5 * grand)),
   };
-  const looks = {}, all = k => Object.keys(TRAITS[k]);
+  const looks = {}, all = k => Object.keys(TRAITS[k]), moves = all('movement').filter(x => !STILL.includes(x)); // pickMovers decides who holds still
   for (const section of ['calm', 'build', 'drop', 'outro']) {
     const e = SECTION_ENERGY[section](c.energy), k = section === 'drop' ? 1 : section === 'build' ? .8 : .5, target = [e, edge * k, playful * (section === 'outro' ? .5 : 1), section === 'drop' ? grand : .6 * grand], l = looks[section] = [], used = { m: [], d: [], b: [], w: [], g: [] };
+    const patterns = section === 'calm' || section === 'outro' ? ['full', 'breathe', 'pairs'] : all('dimmer').filter(x => x !== 'off'); // quiet parts do not flash
     for (let i = 0; i < (section === 'drop' ? 5 : 3); i++) {
       // Washes carry the mood: calmer than the spots. Spots stay dark in quiet parts of quiet songs now and then.
       const low = [e * .75, target[1] * .7, target[2] * .8, target[3]], o = {
-        movement: choose('movement', target, all('movement'), used.m), dimmer: choose('dimmer', target, all('dimmer').filter(x => x !== 'off'), used.d),
-        beamMovement: choose('movement', low, all('movement').filter(x => x !== 'random'), used.b), beam: choose('dimmer', low, all('dimmer').filter(x => x !== 'off'), used.w), gobo: choose('gobo', target, GOBOS, used.g),
+        movement: choose('movement', target, moves.filter(x => x !== 'random' || (c.energy > .8 && playful > .6)), used.m), dimmer: choose('dimmer', target, patterns, used.d),
+        beamMovement: choose('movement', low, moves.filter(x => x !== 'random'), used.b), gobo: choose('gobo', target, GOBOS, used.g),
       };
-      if (section === 'calm' && e < .22 && i === 1) o.dimmer = 'off';
+      o.beam = choose('dimmer', low, section === 'drop' && i === 0 ? ['full', 'pulse'] : patterns.filter(x => !BUSY.includes(o.dimmer) || !BUSY.includes(x)), used.w); // never two busy patterns at once, and the washes fill the room when a peak opens
       used.m.push(o.movement); used.d.push(o.dimmer); used.b.push(o.beamMovement); used.w.push(o.beam); used.g.push(o.gobo);
-      const want = lerp(16, 210, e ** 1.5); o.tempo = [.25, .5, 1, 2].filter(x => bpm * x < 235).reduce((a, x) => Math.abs(Math.log(bpm * x / want)) < Math.abs(Math.log(bpm * a / want)) ? x : a);
-      o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * { calm: .6, build: .8, drop: 1, outro: .45 }[section];
+      const want = lerp(16, 150, e ** 1.5); o.tempo = [.25, .5, 1, 2].filter(x => bpm * x < 235).reduce((a, x) => Math.abs(Math.log(bpm * x / want)) < Math.abs(Math.log(bpm * a / want)) ? x : a);
+      o.zoom = section === 'drop' ? .3 : .55; o.size = behavior.reach * (section === 'drop' ? 1 : .7); o.brightness = behavior.peak * { calm: .5, build: .8, drop: 1, outro: .4 }[section];
       o.twoTone = playful > .45 && r() < playful - .2;
       // Color 1 runs through the whole song, with color 2, alone, or for a moment with white. Hard peaks may turn white completely.
       const single = r() > colorful + (section === 'drop' ? .35 : 0), pair = section === 'drop' && i === 4 && accent === 3 && edge > .45 ? [3, 3] : single ? [1, 1] : section === 'drop' ? [[1, 2], [2, 1], [1, accent], [2, 1], [1, 2]][i] : [[1, 2], [2, 1], [1, accent]][i];
       o.colors = pair.map(k => t[k]); o.color = pair[0] === pair[1] ? 'single' : e > .6 && r() < playful * .7 ? (r() < .5 ? 'bar' : 'alternate') : grand > .6 && edge < .35 && r() < .6 ? (r() < .5 ? 'blend' : 'gradient') : 'split';
-      l.push(L(section + i, (o.dimmer === 'off' ? 'Wash only, ' + LABELS[o.beamMovement] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo])), o));
+      l.push(L(section + i, '', o));
     }
+  }
+  const whole = pickLamps(looks, c, edge, rng(hashS(key + '#lamps' + v)), taste, t === LISTENING), alone = new Set(); pickMovers(looks, c, edge, rng(hashS(key + '#moves' + v)));
+  for (const o of Object.values(looks).flat()) {
+    const wash = o.lamps === 'beam'; if (o.lamps !== 'both') alone.add(o.lamps);
+    // Colors split between the two kinds would leave only one of them, or flip the whole room, so they go side by side or it is color 1 alone.
+    if (o.lamps !== 'both' && /split|bar/.test(o.color)) { if (o.colors[0] !== o.colors[1] && playful > .45) o.color = 'alternate'; else { o.color = 'single'; o.colors = [t[1], t[1]]; } }
+    o.name = wash ? LABELS[o.beamMovement] + ', ' + LABELS[o.beam] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo]);
   }
   const speed = { .25: 'quarter speed', .5: 'half speed', 1: 'normal speed', 2: 'double speed' }[looks.drop[0].tempo], reasons = [
     [c.energy < .4 ? 'Low energy' : c.energy < .75 ? 'Medium energy' : 'High energy', `${speed} at the peaks, up to ${Math.round(behavior.peak * 100)}% brightness`],
@@ -159,24 +195,27 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
     [edge > .6 ? 'Hard sound' : edge > .3 ? 'Some punch' : 'Soft sound', edge > .6 ? 'sharp patterns, few colors' : edge > .3 ? 'clear beats, open beams' : 'round patterns and gentle fades'],
     [playful > .55 ? 'Playful groove' : 'Straight feel', playful > .55 ? 'changing pairs, more colors' : 'regular, clear layouts'],
     [c.dynamics > .28 ? 'Clear contrast' : 'Little contrast', (behavior.dark ? 'dark moment before the peak' : 'no dark moment') + (behavior.blinder ? `, blinder at ${Math.round(behavior.blinder * 100)}%` : ', no blinder')],
-    ['Looks change', `every ${behavior.bars} bars`],
+    ['Lamps', whole ? `only ${KINDS[[...alone][0]]}, it is a small song` : alone.size ? 'all, at times only ' + [...alone].sort().reverse().map(x => KINDS[x]).join(' or only ') : 'always all'],
+    ['Looks', `the same one opens every peak, change every ${behavior.bars} bars`],
   ];
   return { key, theme: t, auto, found, character: c, behavior, looks, reasons };
 }
 
 function autopilot(m, intensity, song) {
   const l = song.looks[m.section] || song.looks.calm, bar = Math.floor(m.beatsIn / 4);
-  const look = { ...l[((m.nth || 0) * (m.section === 'drop' ? 2 : 1) + Math.floor(bar / song.behavior.bars)) % l.length] }, B = song.behavior;
+  // Like a chorus, a part comes back with its own look. Every second phrase brings a variation, a different one each time.
+  const phrase = Math.floor(bar / song.behavior.bars), nth = m.nth || 0, look = { ...l[phrase % 2 ? 1 + (nth + (phrase >> 1)) % (l.length - 1) : 0] }, B = song.behavior;
   look.palette = song.theme[0];
   let dark = 1, blinder = 0, strobe = 0;
   if (m.section === 'build') {
-    const k = isFinite(m.len) ? clamp(m.beatsIn / m.len) : .5;
-    look.brightness = B.peak * (.4 + .5 * k); look.zoom = lerp(.6, .25, k); if (k >= .75 && B.fill) look.dimmerTempo = 2;
+    const rise = .7 * (1 - Math.exp(-m.beatsIn / 24)), k = isFinite(m.nextIn) ? lerp(rise, 1, clamp(1 - m.nextIn / 12)) : rise; // the end is often known only a few beats ahead
+    look.brightness = B.peak * (.5 + .45 * k); if (k > .6) look.lamps = 'both'; look.zoom = lerp(.6, .25, k); look.size *= lerp(1.1, .4, k); // beams gather and the other lamps join, the peak opens them again if (k >= .75 && B.fill) look.dimmerTempo = 2;
     if (B.dark && m.next === 'drop' && m.nextIn <= 1) dark = 0;
     else if (m.next === 'drop' && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
   }
   if (m.section === 'drop') {
-    if (m.beatsIn < 3 && intensity > .3) blinder = B.blinder * Math.exp(-1.6 * m.beatsIn);
+    const grow = clamp(nth / 2 + bar / 64); look.brightness *= lerp(.85, 1, grow); look.size *= lerp(.8, 1, grow); // the first peak keeps something back for the last
+    if (m.beatsIn < 3 && intensity > .3) blinder = lerp(.75, 1, grow) * B.blinder * Math.exp(-1.6 * m.beatsIn);
     if (B.fill && bar % 8 === 7 && intensity > .4) { look.dimmer = 'double'; look.beam = 'pulse'; } // small fill before the change
   }
   return { look, dark, blinder, strobe, fade: m.section === 'drop' ? .15 : m.section === 'build' ? 1 : B.fade };
@@ -239,7 +278,9 @@ class Engine {
     if (this.last && this.last.length !== rig.fixtures.length) this.reset();
     let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
     if (ctl.scene) { look = ctl.scene; source = 'scene'; }
-    else if (ctl.auto) { x = autopilot(m, ctl.intensity, ctl.song); look = x.look; source = 'auto'; }
+    else if (ctl.auto) { x = autopilot(m, ctl.intensity, ctl.song); look = x.look; source = 'auto';
+      const lit = look.lamps, there = lit !== 'both' && rig.fixtures.some(l => groupOf(profileOf(rig, l)) === lit) && !(ctl.limits && ctl.limits[lit] < .05); // never dark because these lamps are missing or turned down
+      if (there) { look[lit === 'spot' ? 'beam' : 'dimmer'] = 'off'; look.name = (lit === 'spot' ? 'Spots only, ' : 'Washes only, ') + look.name; look.id += lit; } else look.lamps = 'both'; }
     else { look = L('base', 'Base light', { colors: ['#ffffff', '#ffcf9a'], dimmer: 'off', beam: 'full', brightness: .4 }); source = 'base'; }
     let ovr = '';
     if (source !== 'scene' && ctl.overrides) { // live overrides replace single building blocks of the autopilot

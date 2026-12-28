@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+
+- Auto works more like a concert: every peak opens with the look of the song and grows from one to the next, beams gather before a peak, quiet parts do not flash, and never two busy patterns at once.
+- Often only the spots or only the washes move while the others hold their position. Everything moves together at big moments.
+- Auto no longer lights all lamps all the time. Soft songs and parts may use only the washes, hard and sparse ones only the spots. Peaks start with everything.
+- "Fits" and "Doesn't fit" also learn which lamps you like.
+
 ## 0.4.2
 
 - Heads no longer turn on the spot. Circles stay to one side of the point straight below a lamp, other movements cross it with tilt alone.
