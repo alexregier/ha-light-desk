@@ -81,7 +81,7 @@ const setStrobe = v => { strobeOk = v; press($('strobeBtn'), v); document.queryS
 // One button next to the status that leads back to the automatic show, on every screen
 const NOTICE = { dark: ['blackout', 'Lights on', () => setBlackout(false)], off: ['auto', 'Turn on Auto', () => setAuto(true)], preset: ['scenes', 'Release preset', () => setActive(-1)], effects: ['auto', 'Back to auto', () => clearOverrides()] }; let notice = '';
 const renderNotice = () => { const n = flash.blackout ? 'dark' : active >= 0 ? 'preset' : !auto ? 'off' : hasOverrides() ? 'effects' : ''; if (n === notice) return; notice = n; $('notice').hidden = !n; if (n) $('notice').innerHTML = icon(NOTICE[n][0]) + NOTICE[n][1]; }; $('notice').onclick = () => { NOTICE[notice]?.[2](); renderNotice(); };
-$('st').oninput = e => { intensity = +e.target.value; save(); }; $('of').oninput = e => { offset = +e.target.value; save(); };
+$('st').oninput = e => { intensity = +e.target.value; save(); }; $('of').oninput = e => { offset = +e.target.value; save(); renderBackup(); };
 for (const g of ['spot', 'beam']) $('g' + g).oninput = e => { limits[g] = e.target.value / 100; save(); };
 
 // Music
@@ -157,12 +157,13 @@ $('reset').onclick = () => { lastEdit = ''; pushUndo('reset', slot); scenes[slot
 
 // Backup
 const showLimits = () => { for (const g of ['spot', 'beam']) fader('g' + g, limits[g] * 100); };
-const renderBackup = () => $('json').value = JSON.stringify({ v: 1, scenes, songs, taste, rig, area, limits });
+const SETUP = ['scenes', 'rig', 'area', 'limits', 'intensity', 'offset', 'ownColors', 'overrides']; // what you build yourself. All about songs is in the backup of Home Assistant
+const renderBackup = () => $('json').value = JSON.stringify({ v: 2, ...Object.fromEntries(SETUP.map(k => [k, SHARED[k][0]()])) });
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('json').value); $('jm').textContent = 'Copied'; } catch (e) { $('json').select(); $('jm').textContent = 'Text is selected, please copy it yourself'; } };
 $('load').onclick = () => { try { let d = JSON.parse($('json').value); if (Array.isArray(d)) d = { scenes: d }; else if (d.profiles) d = { rig: d }; const fresh = d.rig && FIELDS.rig(d.rig), list = Array.isArray(d.scenes) && d.scenes.length ? d.scenes : null; if (!list && !fresh || d.rig && !fresh) throw 0;
   if (list) { lastEdit = ''; pushUndo('load', ...scenes.keys()); scenes = scenes.map((s, i) => list[i] ? sanitizeScene(list[i], i) : s); lastEdit = ''; }
-  if (d.songs) songs = FIELDS.songs(d.songs); if (d.taste) taste = FIELDS.taste(d.taste); if (d.area) area = FIELDS.area(d.area); if (d.limits) { limits = FIELDS.limits(d.limits); showLimits(); }
-  if (fresh) editRig(() => rig = fresh); renderScene(); renderArea(); refreshSong(); renderBackup(); save(); $('jm').textContent = 'Loaded'; } catch (e) { $('jm').textContent = 'This is not a valid backup'; } };
+  for (const k of [...SETUP.slice(2), 'songs', 'taste']) if (k in d) { SHARED[k][1](FIELDS[k](d[k])); SHARED[k][2]?.(); } // songs and ratings: only in backups from before 0.6.2
+  if (fresh) editRig(() => rig = fresh); renderScene(); refreshSong(); renderBackup(); save(); $('jm').textContent = 'Loaded'; } catch (e) { $('jm').textContent = 'This is not a valid backup'; } };
 
 // Keyboard
 const inField = e => /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range', FK = { b: 'blinder', s: 'strobe' }, pressed = {}; // pressed: release by physical key, Shift may change the character
@@ -267,7 +268,7 @@ $('partSplit').innerHTML = Object.entries(PARTS).map(([k, t]) => `<button data-v
 $('partMove').innerHTML = [-5, -1, -.2, .2, 1, 5].map(s => `<button data-s="${s}" aria-label="Start ${Math.abs(s)} seconds ${s < 0 ? 'earlier' : 'later'}">${s < 0 ? '−' : '+'}${Math.abs(s)}</button>`).join('');
 $('tapname').onchange = e => { pl.tap.name = e.target.value.trim(); const k = knownSong(); if (k) { pl.setTapTempo(k.bpm); taps = []; $('tapBtn').textContent = 'Tap: ' + k.bpm + ' BPM'; } refreshSong(); };
 // Music Assistant, only inside the Home Assistant add-on
-const bridgeChanged = () => { const m = pl.remote; $('maState').textContent = !m ? 'Connecting to the add-on' : !m.connected ? 'Waiting for Music Assistant' : !m.playing ? 'Connected, nothing is playing' : pl.remoteSong || 'Playing';
+const bridgeChanged = () => { const m = pl.remote; $('library').hidden = !Number.isInteger(m?.library); $('libraryCount').textContent = `${m?.library} ${m?.library === 1 ? 'song' : 'songs'}`; $('maState').textContent = !m ? 'Connecting to the add-on' : !m.connected ? 'Waiting for Music Assistant' : !m.playing ? 'Connected, nothing is playing' : pl.remoteSong || 'Playing';
   $('maNote').textContent = !m || !m.connected ? `Music Assistant should find the player "${m?.player || 'Light desk'}" by itself.` : !m.playing ? `Group "${m.player}" with your speaker in Music Assistant and start music on that group.` : !m.locked ? 'Finding the tempo.' : `Beats from ${m.beatSource}.`;
   if (pl.kind === 'bridge') { if (pl.song !== bridgeSong) { bridgeSong = pl.song; refreshSong(); renderTimeline(); } else renderParts(); } }; let bridgeSong = '';
 

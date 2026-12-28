@@ -48,6 +48,10 @@ A part keeps its look as long as it sounds the same. The look only changes withi
 
 The limits between calm, verse and peak for all other songs also follow your corrections.
 
+## Backup
+
+The backups of Home Assistant contain everything, also all learned songs. Under Setup, General you see how many songs that are, and you can copy your setup without the songs as text.
+
 ## Options
 
 - `online_mood`: asks reccobeats.com, and api.deezer.com if it is not found there, for mood and energy of a song. Only artist and title are sent. On by default.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Setup, General: shows how many songs are in the library, and that Home Assistant backs them up.
+- The backup text is now only your setup: presets, fixtures, movement area and brightness, and new also light timing, intensity and effects. What belongs to songs is no longer in it. Older backups can still be loaded completely.
+
 ## 0.6.1
 
 - Characters to choose from: indie, rock and punk. The left end of "Acoustic" is now called "amplified", because electric guitars belong there too.

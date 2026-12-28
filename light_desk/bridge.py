@@ -34,7 +34,7 @@ from songs import CALM, PEAK, Library, Listener
 
 log = logging.getLogger("light_desk")
 DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
-VERSION = "0.6.1"  # as in config.yaml
+VERSION = "0.6.2"  # as in config.yaml
 SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
 WWW = Path(__file__).parent / "www"
 FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
@@ -310,7 +310,7 @@ class Bridge:
     def message(self) -> dict:
         c = self.client
         on = bool(c and c.connected)
-        out = {"connected": on, "server": c.server_info.name if on and c.server_info else "", "player": self.name, "playing": on and self.playing}
+        out = {"connected": on, "server": c.server_info.name if on and c.server_info else "", "player": self.name, "playing": on and self.playing, "library": self.ear.library.count}
         if out["playing"]:
             now = self.now()
             if self.pending and self.pending[0] <= now:

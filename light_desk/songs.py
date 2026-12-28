@@ -371,6 +371,10 @@ class Library:
             self.lessons = {str(k): [None if x is None else float(x) for x in (v[0], v[1])] for k, v in d.items()}
         except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
             pass
+        self.recount()
+
+    def recount(self) -> None:
+        self.count = sum(1 for _ in self.folder.glob("*.song"))
 
     @property
     def limits(self) -> tuple[float, float]:
@@ -415,6 +419,7 @@ class Library:
         path = self.file(s.title, s.artist, s.duration)
         try:
             path.unlink(missing_ok=True)
+            self.recount()
             if self.lessons.pop(path.stem, None):
                 self.write(self.folder / "lessons.json", json.dumps(self.lessons).encode())
         except OSError:
@@ -424,6 +429,7 @@ class Library:
         files = sorted(self.folder.glob("*.song"), key=lambda f: f.stat().st_mtime)
         for f in [f for f in files if f.stem not in self.lessons][: max(0, len(files) - KEEP_SONGS)]:
             f.unlink()
+        self.recount()
 
 
 class Listener:
