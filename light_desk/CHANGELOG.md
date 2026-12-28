@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Song, Parts: "Forget this song" deletes everything known about a song, and it is learned again.
+
 ## 0.5.0
 
 - Remembers how songs are built. After the first full play every peak is known in advance, so builds aim at it and the biggest peak gets the most light.

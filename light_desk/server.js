@@ -1,5 +1,5 @@
 /* Computes the light of the desk. Started by bridge.py, talks to it in lines of JSON:
-   in:  { music } | { open: id } | { drop: id } | { from: id, msg: { set?, n?, live? } }
+   in:  { music } | { open: id } | { drop: id } | { forget: true } the current song | { from: id, msg: { set?, n?, live? } }
    out: { to: [ids], msg } | { offset: light timing in ms } */
 const fs = require('fs'), path = require('path'), { Desk } = require('./www/state.js');
 const FILE = path.join(process.env.LIGHT_DESK_DATA || '/data', 'desk.json'), now = () => performance.now() / 1000, log = t => process.stderr.write(t + '\n');
@@ -11,6 +11,7 @@ const heard = () => { const { name, bpm, character, theme, listening } = desk.he
 const tellOffset = () => process.stdout.write(JSON.stringify({ offset: desk.doc.offset }) + '\n');
 function handle(m) {
   if (m.music) { desk.setMusic(m.music, now()); desk.song(); const k = desk.heard.name + desk.heard.checks + desk.heard.theme; if (desk.memory.size && k !== kept) { kept = k; dirty = true; } tellSong([...pages]); }
+  else if (m.forget) { desk.forget(now()); dirty = true; out([...pages], { doc: { songs: desk.doc.songs } }); tellSong([...pages]); }
   else if (m.open) { pages.add(m.open); out([m.open], { doc: desk.doc }); out([m.open], { song: heard() }); tellLive(); }
   else if (m.drop) { pages.delete(m.drop); told.delete(m.drop); desk.drop(m.drop); tellLive(); }
   else if (m.from && m.msg && typeof m.msg === 'object') {

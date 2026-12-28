@@ -72,6 +72,8 @@ class Desk {
     h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; }
     this.song(); this.remember();
   }
+  /* Everything about the current song, also what was set by hand */
+  forget(t) { const n = this.heard.name; this.memory.delete(n); this.doc.songs = Object.fromEntries(Object.entries(this.doc.songs).filter(([k]) => k !== n)); this.heard = { name: n, avoid: this.recent, since: t - 1, checks: 0, bpm: this.music?.locked ? this.music.bpm : null, character: null, theme: null, listening: true }; this.profile = null; }
   remember() { const { name, bpm, character, theme, checks } = this.heard; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 2, bpm, character, theme, checks }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
   song() {
     const h = this.heard, variant = this.doc.songs[h.name]?.variant | 0;

@@ -36,6 +36,7 @@ async def main():
         t=asyncio.create_task(play());await asyncio.sleep(9);await ws.send_json({'parts':{'title':'Lied','artist':'Band','parts':[[0,'drop'],[14,'calm']],'upto':0}});await asyncio.sleep(1);ok('change by hand counts at once',got[-1]['section']=='drop' and maps[-1]['mine'],got[-1]['section'])
         await ws.send_json({'parts':{'title':'Lied','artist':'Band','parts':[[0,'nonsense']],'upto':0}});await ws.send_json({'parts':{'title':'Other','artist':'Band','parts':None}});await ws.send_json({'parts':'x'});await asyncio.sleep(1);ok('nonsense changes nothing',maps[-1]['mine'] and got[-1]['section']=='drop');c3=await t
         await ws.send_json({'one':True});ok('kept on disk',any(json.loads(f.read_text())['mine']==[[0,'drop'],[14,'calm']] for f in (D/'songs').glob('*.song')));r.cancel()
+        t=asyncio.create_task(play());r=asyncio.create_task(read());await asyncio.sleep(8);await ws.send_json({'forget':{'title':'Other','artist':'Band'}});await asyncio.sleep(.5);ok('only the current song can be forgotten',maps[-1]['mine']);await ws.send_json({'forget':{'title':'Lied','artist':'Band'}});await asyncio.sleep(1);m=maps[-1];ok('song is forgotten',not m['mine'] and not m['complete'] and m['plays']==0 and 'drop' not in [p[1] for p in m['parts']] and not list((D/'songs').glob('*.song')),m);await t;r.cancel()
     await srv.close()
 try:asyncio.run(main())
 finally:P.send_signal(signal.SIGTERM);print('ended with',P.wait(15));bad=[l for l in open(D/'log') if 'ERROR' in l or 'Error' in l or 'Traceback' in l];print(*bad);fail+=bool(bad)

@@ -32,7 +32,7 @@ from songs import CALM, PEAK, Library, Listener
 
 log = logging.getLogger("light_desk")
 DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
-VERSION = "0.5.0"  # as in config.yaml
+VERSION = "0.5.1"  # as in config.yaml
 SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
 WWW = Path(__file__).parent / "www"
 FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
@@ -347,6 +347,17 @@ class Bridge:
     def picture(self) -> str:
         return json.dumps({"map": self.ear.picture()})
 
+    def forget(self, m: dict) -> bool:
+        s = self.ear.song
+        if not s or (m.get("title"), m.get("artist")) != (s.title, s.artist):
+            return False
+        log.info("Forgot %s - %s", s.artist, s.title)
+        self.ear.forget()
+        self.analyzer.changes, self.analyzer.one = [], ""
+        self.ease()
+        self.ask()
+        return True
+
     def edit_parts(self, m: dict) -> None:
         s = self.ear.song
         if s and (m.get("title"), m.get("artist")) == (s.title, s.artist):
@@ -445,6 +456,9 @@ class Bridge:
                     await self.switch(m["power"])
                 elif isinstance(m, dict) and m.get("one") is True:
                     self.this_is_one()
+                elif isinstance(m, dict) and isinstance(m.get("forget"), dict):
+                    if self.forget(m["forget"]):
+                        self.to_engine(json.dumps({"forget": True}))
                 elif isinstance(m, dict) and isinstance(m.get("parts"), dict):
                     self.edit_parts(m["parts"])
                 else:

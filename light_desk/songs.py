@@ -276,6 +276,15 @@ class Library:
         except OSError:
             log.exception("Could not save notes about a song")
 
+    def forget(self, s: Song) -> None:
+        path = self.file(s.title, s.artist, s.duration)
+        try:
+            path.unlink(missing_ok=True)
+            if self.lessons.pop(path.stem, None):
+                self.write(self.folder / "lessons.json", json.dumps(self.lessons).encode())
+        except OSError:
+            log.exception("Could not delete notes about a song")
+
     def tidy(self) -> None:
         files = sorted(self.folder.glob("*.song"), key=lambda f: f.stat().st_mtime)
         for f in [f for f in files if f.stem not in self.lessons][: max(0, len(files) - KEEP_SONGS)]:
@@ -427,6 +436,16 @@ class Listener:
         if after is not None and (out["end"] is None or out["end"] > zero + after - 2):
             out |= {"next": "drop", "end": zero + after}
         return out
+
+    def forget(self) -> None:
+        """Starts over with this song, as if it played for the first time."""
+        s = self.song
+        if not s:
+            return
+        self.library.forget(s)
+        self.song, self.known, self.sizes, self.before = Song(s.title, s.artist, s.duration), [], {}, ()
+        self.live, self.noted, self.fresh, self.run, self.counted = [], None, 0, 0, False
+        self.version += 1
 
     def parts_around(self, t: float, snap: Callable[[float, bool], float]) -> dict | None:
         """Section and what follows, for a song whose parts are known here. None: go by ear. snap moves a time to the nearest beat, or bar for parts not set by hand."""

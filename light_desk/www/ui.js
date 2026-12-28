@@ -244,6 +244,8 @@ const applyParts = (m, parts, upto = m.known) => { if (pl.kind === 'bridge') { s
   renderTimeline(); };
 const editParts = f => { const m = mapNow(); if (!m) return; const i = partPick < 0 ? Music.Parts.at(m.parts, m.pos ?? 0) : partPick, next = f(m, i); if (!next || JSON.stringify(next.parts) === JSON.stringify(m.parts)) return; partUndo.push(m.mine ? [m.parts, m.known] : [null]); if (partUndo.length > 30) partUndo.shift(); partPick = next.follow ? -1 : Math.min(next.pick ?? Music.Parts.at(next.parts, m.parts[i][0]), next.parts.length - 1); applyParts(m, next.parts); };
 $('partMap').onclick = e => { const m = mapNow(), r = $('partMap').getBoundingClientRect(); if (!m) return; const t = clamp((e.clientX - r.left) / r.width) * m.duration; if (t < m.known) { partPick = Music.Parts.at(m.parts, t); renderParts(); } };
+let forgetTimer; const forgetReset = () => { clearTimeout(forgetTimer); $('forget').dataset.sure = ''; $('forget').querySelector('span').textContent = 'Forget this song'; };
+$('forget').onclick = () => { const m = mapNow(); if (!m) return; if (!$('forget').dataset.sure) { $('forget').dataset.sure = 1; $('forget').querySelector('span').textContent = 'Tap again to delete'; forgetTimer = setTimeout(forgetReset, 5000); return; } forgetReset(); partUndo = []; partPick = -1; send({ forget: { title: m.title, artist: m.artist } }); };
 $('oneTap').onpointerdown = () => send({ one: true }); $('oneTap').onkeydown = e => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) send({ one: true }); };
 $('partFollow').onclick = () => { partPick = -1; renderParts(); };
 $('partKind').onclick = e => { const k = e.target.closest('button')?.dataset.v; if (k) editParts((m, i) => ({ parts: Music.Parts.setKind(m.parts, i, k, m.duration) })); };
