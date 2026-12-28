@@ -1,0 +1,45 @@
+name: Release
+# Push a new version to the branch "release" first and to main after this has finished.
+# Home Assistant offers the update as soon as main has the new version, so the image has to exist by then.
+on:
+  push:
+    branches: [release]
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/alexregier/ha-light-desk
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  build:
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sed -n 's/^version: "\(.*\)"/V=\1/p' light_desk/config.yaml >> "$GITHUB_ENV"
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          TAG="$IMAGE:$V-${{ matrix.arch }}"
+          docker build --provenance=false --build-arg BUILD_VERSION="$V" --build-arg BUILD_ARCH=${{ matrix.arch }} -t "$TAG" light_desk
+          docker push "$TAG"
+  publish:
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: sed -n 's/^version: "\(.*\)"/V=\1/p' light_desk/config.yaml >> "$GITHUB_ENV"
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          docker buildx imagetools create -t "$IMAGE:$V" "$IMAGE:$V-amd64" "$IMAGE:$V-aarch64"
+          docker buildx imagetools inspect "$IMAGE:$V"
