@@ -201,7 +201,7 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
 }
 
 /* How far a build has come, 0 to 1. Its end is often known only a few beats ahead, so the engine smooths the jump. */
-const buildUp = m => { const rise = .7 * (1 - Math.exp(-m.beatsIn / 24)); return isFinite(m.nextIn) ? lerp(rise, 1, clamp(1 - m.nextIn / 12)) : rise; };
+const buildUp = m => { const known = isFinite(m.nextIn) && m.nextIn > 16, rise = .7 * (known ? m.beatsIn / (m.beatsIn + m.nextIn) : 1 - Math.exp(-m.beatsIn / 24)); return isFinite(m.nextIn) ? lerp(rise, 1, clamp(1 - m.nextIn / 12)) : rise; };
 const lookName = o => o.dimmer === 'off' ? LABELS[o.beamMovement] + ', ' + LABELS[o.beam] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo]);
 function autopilot(m, intensity, song, k) {
   const l = song.looks[m.section] || song.looks.calm, bar = Math.floor(m.beatsIn / 4);
@@ -216,7 +216,8 @@ function autopilot(m, intensity, song, k) {
     else if (m.next === 'drop' && m.nextIn <= 3 && intensity > .6 && B.blinder > .5) strobe = 10;
   }
   if (m.section === 'drop') {
-    const grow = clamp(nth / 2 + bar / 64); look.brightness *= lerp(.85, 1, grow); look.size *= lerp(.8, 1, grow); // the first peak keeps something back for the last
+    // m.size: a song heard before, so its biggest peak is known
+    const grow = Number.isFinite(m.size) ? clamp(m.size) : clamp(nth / 2 + bar / 64); look.brightness *= lerp(.85, 1, grow); look.size *= lerp(.8, 1, grow); // the first peak keeps something back for the last
     if (m.beatsIn < 3 && intensity > .3) blinder = lerp(.75, 1, grow) * B.blinder * Math.exp(-1.6 * m.beatsIn);
     if (B.fill && bar % 8 === 7 && intensity > .4) { look.dimmer = 'double'; look.beam = 'pulse'; } // small fill before the change
   }

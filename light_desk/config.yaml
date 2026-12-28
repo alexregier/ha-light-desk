@@ -1,5 +1,5 @@
 name: Light desk
-version: "0.4.4"
+version: "0.5.0"
 image: ghcr.io/alexregier/ha-light-desk
 slug: light_desk
 url: https://github.com/alexregier/ha-light-desk
@@ -19,7 +19,9 @@ options:
   player_name: Light desk
   sendspin_port: 8931
   lan_access: false
+  online_lyrics: true
 schema:
   player_name: str
   sendspin_port: port
   lan_access: bool
+  online_lyrics: bool

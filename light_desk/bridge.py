@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import numpy as np
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, WSMsgType, web
 from aiosendspin.client.client import SendspinClient
 from aiosendspin.client.listener import ClientListener
 from aiosendspin.models.core import DeviceInfo
@@ -27,10 +27,12 @@ from aiosendspin.noise.keys import Identity
 from aiosendspin.noise.trust_store import FileClientPairingStore
 
 from analyzer import Analyzer
+from lyrics import look_up
+from songs import CALM, PEAK, Library, Listener
 
 log = logging.getLogger("light_desk")
 DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
-VERSION = "0.4.4"  # as in config.yaml
+VERSION = "0.5.0"  # as in config.yaml
 SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
 WWW = Path(__file__).parent / "www"
 FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
@@ -108,6 +110,11 @@ class Bridge:
         self.offset = 0.0  # light timing in seconds, set on the page
         self.song = {"title": "", "artist": ""}
         self.pending: tuple[float, dict] | None = None
+        self.progress: dict = {}  # where the announced song will be, comes with its title
+        self.ear = Listener(Library(DATA / "songs", write_safely))
+        self.online = self.opt.get("online_lyrics", True) is not False
+        self.asking: asyncio.Task | None = None
+        self.told = -1  # version of the song picture the pages have
         self.pages: dict[str, Page] = {}
         self.count = 0
         self.engine: asyncio.subprocess.Process | None = None
@@ -184,6 +191,7 @@ class Bridge:
         x = np.frombuffer(data, "<i2").astype(np.float32).reshape(-1, pcm.channels).mean(1) / 32768
         if pcm.sample_rate != self.analyzer.sr:
             self.analyzer = Analyzer(pcm.sample_rate)
+            self.ease()
         self.playing = True
         self.analyzer.push(x, ts / 1e6)
 
@@ -195,12 +203,44 @@ class Bridge:
     def announce(self, m) -> None:
         """A title, now or up to 20 seconds early. Position updates repeat it."""
         song, at = {"title": m.title or "", "artist": m.artist or ""}, m.timestamp / 1e6
+        p = m.progress if getattr(m.progress, "track_duration", None) is not None else None
+        where = {"at": at, "position": p.track_progress / 1000, "speed": p.playback_speed / 1000, "duration": p.track_duration / 1000} if p else {}
         if song == self.song:
+            self.locate(where)
             if self.pending:  # the announced song is off, the current one goes on
                 self.pending = self.analyzer.next_song = None
         elif not self.pending or self.pending[1] != song or abs(self.pending[0] - at) > 0.1:
-            self.pending = (at, song)
+            self.pending, self.progress = (at, song), where
             self.analyzer.new_song(at)
+        elif where:
+            self.progress = where
+
+    def locate(self, where: dict) -> None:
+        """Position in the song that plays."""
+        if not where:
+            return
+        s = self.ear.song
+        if s is None or abs(s.duration - where["duration"]) > 2:
+            self.ear.start(self.song["title"], self.song["artist"], where["duration"])
+            self.ease()
+            self.ask()
+        self.ear.progress(where["at"], where["position"], where["speed"])
+
+    def ask(self) -> None:
+        s = self.ear.song
+        if self.asking:
+            self.asking.cancel()
+        if s and s.lines is None and self.online:
+            self.asking = asyncio.get_running_loop().create_task(self.find_lyrics(s))
+
+    async def find_lyrics(self, s) -> None:
+        async with ClientSession() as session:
+            s.lines = await look_up(session, s.title, s.artist, s.duration, VERSION)
+        self.ear.version += 1
+
+    def ease(self) -> None:
+        calm, peak = self.ear.library.limits
+        self.analyzer.ease = (calm - CALM, peak - PEAK)
 
     def on_metadata(self, payload) -> None:
         if payload is not None and payload.metadata is not None:
@@ -224,6 +264,7 @@ class Bridge:
 
     def stopped(self) -> None:
         self.playing, self.pending = False, None
+        self.ear.start("", "", 0)  # saves what was heard
         self.analyzer.reset()
 
     def on_command(self, payload) -> None:
@@ -244,8 +285,54 @@ class Bridge:
             if self.pending and self.pending[0] <= now:
                 self.song, self.pending = self.pending[1], None
                 log.info("Song: %s - %s", self.song["artist"], self.song["title"])
-            out |= self.analyzer.state(now + self.offset) | {"character": self.analyzer.character(now)}
+                self.ear.start("", "", 0)
+                self.locate(self.progress)
+            t = now + self.offset
+            part = self.part(now)
+            self.ear.tick(now, part["section"], self.analyzer.loudness)
+            self.count_bars(now)
+            out |= self.analyzer.state(t, self.part(t)) | {"character": self.analyzer.character(now), "pos": self.ear.position(now)}
         return out | self.song
+
+    def part(self, t: float) -> dict:
+        """What plays at t: from memory, else from the lyrics, else by ear."""
+        heard = self.analyzer.around(t)
+        return self.ear.parts_around(t, self.analyzer.on_beat) or self.ear.by_lyrics(t, heard) or heard
+
+    def count_bars(self, now: float) -> None:
+        """Remembers where the first beats are, and uses that the next time."""
+        a, s, p = self.analyzer, self.ear.song, self.ear.position(now)
+        if not s or p is None or not a.locked:
+            return
+        if s.ones and not a.one:
+            a.tell_one(now - p + min(s.ones, key=lambda x: abs(x - p)), now)
+        elif a.one == "heard" and not s.one_by_hand and (not s.ones or p - s.ones[-1] > 10):
+            s.ones.append(round(p + a.to_one(now), 2))
+
+    def this_is_one(self) -> None:
+        """Someone tapped on the first beat of a bar."""
+        c = self.client
+        if not (c and c.connected and self.playing):
+            return
+        now = c.compute_server_time(c.now_us()) / 1e6
+        s, p = self.ear.song, self.ear.position(now)
+        if self.analyzer.tell_one(now, now) and s and p is not None:
+            s.ones, s.one_by_hand = [round(p + self.analyzer.to_one(now), 2)], True
+            self.ear.library.put(s)
+            self.ear.version += 1
+
+    def picture(self) -> str:
+        return json.dumps({"map": self.ear.picture()})
+
+    def edit_parts(self, m: dict) -> None:
+        s = self.ear.song
+        if s and (m.get("title"), m.get("artist")) == (s.title, s.artist):
+            try:
+                self.ear.edit(m.get("parts"), m.get("upto", 0))
+                self.ease()
+            except (TypeError, ValueError, IndexError, KeyError):
+                log.warning("Ignored unusable song parts")
+        self.told = -1  # every page shows what really counts now
 
     def update_engine(self) -> None:
         """Without music and open pages the light engine goes to sleep after a while and wakes up by itself."""
@@ -266,6 +353,10 @@ class Bridge:
             if self.wanted.is_set():
                 text = json.dumps(self.message(), allow_nan=False)
                 self.to_engine(f'{{"music":{text}}}')
+                if self.ear.version != self.told:
+                    self.told = self.ear.version
+                    for page in self.pages.values():
+                        page.send(self.picture())
                 for page in self.pages.values():
                     page.send(text, music=True)
 
@@ -316,6 +407,7 @@ class Bridge:
         self.pages[name] = page
         writer = asyncio.create_task(page.writer())
         page.send(json.dumps({"power": self.on}))
+        page.send(self.picture())
         self.update_engine()
         self.to_engine(json.dumps({"open": name}))
         try:
@@ -328,6 +420,10 @@ class Bridge:
                     continue
                 if isinstance(m, dict) and isinstance(m.get("power"), bool):
                     await self.switch(m["power"])
+                elif isinstance(m, dict) and m.get("one") is True:
+                    self.this_is_one()
+                elif isinstance(m, dict) and isinstance(m.get("parts"), dict):
+                    self.edit_parts(m["parts"])
                 else:
                     self.to_engine(json.dumps({"from": name, "msg": m}))
         finally:

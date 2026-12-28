@@ -84,7 +84,12 @@ $('st').oninput = e => { intensity = +e.target.value; save(); }; $('of').oninput
 for (const g of ['spot', 'beam']) $('g' + g).oninput = e => { limits[g] = e.target.value / 100; save(); };
 
 // Music
-const renderTimeline = () => { const l = $('timeline'); l.hidden = ['tap', 'bridge'].includes(pl.kind); if (l.hidden) return; const p = pl.plan, sec = b => b * 60 / p.bpm + p.start; l.innerHTML = p.parts.map((x, i) => { const a = i ? sec(x.a) : 0, e = i === p.parts.length - 1 ? pl.duration : sec(x.e), t = PARTS[x.section]; return `<span style="width:${(e - a) / pl.duration * 100}%;background:${t[1]}">${t[0]}</span>`; }).join('') + '<i></i>'; };
+/* Parts of the current song: from the add-on, or from the plan of a demo or file. known: up to where they are known, in seconds */
+let songMap = null; const mapNow = () => { if (pl.kind === 'tap') return null; if (pl.kind !== 'bridge') { const p = pl.plan; return { duration: pl.duration, parts: p.parts.map((x, i) => [i ? x.a * 60 / p.bpm + p.start : 0, x.section]), pos: pl.time(), known: pl.duration, mine: !!p.found }; }
+  const m = songMap, r = pl.remote; if (!m || !r || r.title !== m.title || r.artist !== m.artist || !m.parts.length) return null; const pos = Number.isFinite(r.pos) ? clamp(r.pos + performance.now() / 1000 - r.at, 0, m.duration) : null; return { ...m, pos: r.playing ? pos : null, known: m.complete ? m.duration : Math.max(m.parts.at(-1)[0] + 1, pos ?? 0) }; };
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const mapBars = m => m.parts.map(([a, k], i) => { const e = Math.min(m.parts[i + 1]?.[0] ?? m.known, m.known); return `<span style="width:${(e - a) / m.duration * 100}%;background:${PARTS[k][1]}">${PARTS[k][0]}</span>`; }).join('') + (m.known < m.duration ? `<span class="unknown" style="width:${(1 - m.known / m.duration) * 100}%">Not heard yet</span>` : '') + '<i></i>';
+let mapDrawn = 0; const renderTimeline = () => { const m = mapNow(), l = $('timeline'); l.hidden = !m; l.classList.toggle('fixed', pl.kind === 'bridge'); if (m) l.innerHTML = mapBars(m); mapDrawn = m?.known ?? 0; renderParts(); };
 const renderTransport = () => { $('play').innerHTML = icon(pl.playing ? 'pause' : 'play'); $('play').ariaLabel = pl.playing ? 'Pause' : 'Play'; press($('sound'), pl.sound); $('sound').innerHTML = icon(pl.sound ? 'sound' : 'mute'); $('sound').ariaLabel = pl.sound ? 'Mute' : 'Unmute'; $('sound').hidden = ['tap', 'bridge'].includes(pl.kind); $('play').hidden = pl.kind === 'bridge'; $('tapbox').hidden = pl.kind !== 'tap'; $('filebox').hidden = pl.kind !== 'file'; $('power').hidden = !window.BRIDGE; $('mabox').hidden = pl.kind !== 'bridge'; };
 $('play').onclick = () => { pl.playing ? pl.pause() : pl.play(); renderTransport(); };
 $('sound').onclick = () => { pl.setSound(!pl.sound); renderTransport(); };
@@ -92,7 +97,7 @@ let taps = []; $('source').onchange = e => { const v = e.target.value; if (v ===
 let message = '';
 $('fileBtn').onclick = () => $('file').click();
 $('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; message = 'Analyzing ' + f.name; try { await pl.loadFile(f); $('source').value = 'file'; pl.play(); message = ''; } catch (x) { message = x.message === 'Too short' ? 'This file is too short, it needs at least 8 seconds.' : 'Could not read this file. Please try MP3 or WAV.'; setTimeout(() => message = '', 6000); } renderTransport(); renderTimeline(); refreshSong(); };
-const L = $('timeline'), seekTo = e => { const r = L.getBoundingClientRect(); pl.seek(clamp((e.clientX - r.left) / r.width) * pl.duration); }; L.addEventListener('pointerdown', seekTo);
+const L = $('timeline'), seekTo = e => { const r = L.getBoundingClientRect(); if (pl.kind !== 'bridge') pl.seek(clamp((e.clientX - r.left) / r.width) * pl.duration); }; L.addEventListener('pointerdown', seekTo);
 L.addEventListener('keydown', e => { const d = { ArrowRight: 5, ArrowLeft: -5 }[e.key]; if (d) { e.preventDefault(); pl.seek(pl.time() + d); } });
 const tap = () => { if (!pl.playing) { pl.play(); renderTransport(); } const t = pl.time(), T = pl.tap; if (taps.length && t - taps[taps.length - 1] > 2) taps = []; taps.push(t); if (taps.length > 12) taps.shift(); const n = taps.length;
   if (n > 2) { const prev = (t - T.origin) * T.bpm / 60 - T.from, m = (n - 1) / 2, mt = taps.reduce((a, b) => a + b) / n; let z = 0, q = 0; taps.forEach((x, i) => { z += (i - m) * (x - mt); q += (i - m) ** 2; }); const per = z / q; T.bpm = clamp(60 / per, 40, 220); T.origin = mt - m * 60 / T.bpm; T.from = (t - T.origin) * T.bpm / 60 - Math.max(0, prev); $('tapBtn').textContent = 'Tap: ' + T.bpm.toFixed(1) + ' BPM'; } };
@@ -209,11 +214,39 @@ const rateLook = d => { const l = en.info.look; if (en.info.source !== 'auto' ||
   if (d < 0) setChoice({ variant: (choice().variant | 0) + 1 }); else { refreshSong(); save(); } ratingNote(d > 0 ? 'Noted. You will see more like this.' : 'Noted. Here is another fitting variant.'); };
 $('fits').onclick = () => rateLook(1); $('fitsNot').onclick = () => rateLook(-1); $('tasteReset').onclick = () => { taste = {}; refreshSong(); save(); ratingNote('Your ratings are cleared.'); };
 $('known').innerHTML = Music.LIBRARY.map(s => `<option value="${esc(s.artist)} - ${esc(s.title)}">`).join('');
+// Parts: see and correct how the song is built
+let partShown = -1, partPick = -1, partUndo = [], partSong = '';
+const renderParts = () => { const m = mapNow(), box = $('partsBox'); if (partSong !== pl.song) { partSong = pl.song; partPick = -1; partUndo = []; }
+  box.hidden = !m; $('partsNone').hidden = !!m; $('partsNone').textContent = pl.kind === 'tap' ? 'Choose the part yourself on Live while you tap.' : 'The parts appear here as soon as a song with a known length plays.'; if (!m) return;
+  if (partPick >= m.parts.length) partPick = -1; const i = partPick < 0 ? Music.Parts.at(m.parts, m.pos ?? 0) : partPick, [at, kind] = m.parts[i], end = m.parts[i + 1]?.[0] ?? m.known;
+  $('partMap').innerHTML = mapBars(m); [...$('partMap').querySelectorAll('span:not(.unknown)')].forEach((e, j) => e.classList.toggle('on', j === i));
+  $('partInfo').textContent = pl.kind !== 'bridge' ? (m.mine ? 'Changed by you, until you reload the page.' : pl.kind === 'file' ? 'Found in your file.' : 'Example song.') : m.mine ? 'Set by you. This always wins.' + (m.complete ? '' : ' The rest follows as it plays.') : m.complete ? `Learned from ${m.plays} ${m.plays === 1 ? 'play' : 'plays'}.` : `First time: found while it plays, ${Math.round(m.heard * 100)}% heard so far. Next time everything is known in advance.`; if (m.lyrics) $('partInfo').textContent += ' The lyrics show where the chorus is.'; if (m.corrected) $('partInfo').textContent += ` Your corrections in ${m.corrected} ${m.corrected === 1 ? 'song' : 'songs'} help to judge all others.`;
+  $('oneBox').hidden = pl.kind !== 'bridge'; const one = pl.remote?.one; $('oneInfo').textContent = m.one === 'hand' ? 'First beat of the bar: set by you.' : one ? 'First beat of the bar: found.' : 'First beat of the bar: still listening for it.'; $('oneTap').disabled = !pl.remote?.locked;
+  $('partName').textContent = `${partPick < 0 ? 'Now' : 'Part ' + (i + 1)}: ${PARTS[kind][0]}, ${clock(at)} to ${clock(end)}`; $('partFollow').disabled = partPick < 0;
+  $('partKind').innerHTML = Object.entries(PARTS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === kind}"><b style="background:${t[1]}"></b>${t[0]}</button>`).join('');
+  for (const b of $('partMove').querySelectorAll('button')) b.disabled = i < 1; $('partHere').disabled = i < 1 || m.pos === null; $('partDrop').disabled = m.parts.length < 2;
+  $('partSplit').querySelectorAll('button').forEach(b => b.disabled = m.pos === null); $('partUndo').disabled = !partUndo.length; $('partAuto').disabled = !m.mine; };
+const applyParts = (m, parts) => { if (pl.kind === 'bridge') { send({ parts: { title: m.title, artist: m.artist, parts, upto: m.known } }); songMap = { ...songMap, parts: parts || m.parts, mine: !!parts }; }
+  else { const p = pl.plan, last = p.parts.at(-1).e, beat = s => Math.max(0, Math.round((s - p.start) * p.bpm / 60)); pl.plan = parts ? { ...p, found: p.found || p.parts, parts: parts.map(([a, section], i) => ({ a: i ? beat(a) : p.parts[0].a, e: parts[i + 1] ? beat(parts[i + 1][0]) : last, section })) } : { ...p, parts: p.found || p.parts, found: null }; }
+  renderTimeline(); };
+const editParts = f => { const m = mapNow(); if (!m) return; const i = partPick < 0 ? Music.Parts.at(m.parts, m.pos ?? 0) : partPick, next = f(m, i); if (!next || JSON.stringify(next.parts) === JSON.stringify(m.parts)) return; partUndo.push(m.mine ? m.parts : null); if (partUndo.length > 30) partUndo.shift(); partPick = next.follow ? -1 : Math.min(next.pick ?? Music.Parts.at(next.parts, m.parts[i][0]), next.parts.length - 1); applyParts(m, next.parts); };
+$('partMap').onclick = e => { const m = mapNow(), r = $('partMap').getBoundingClientRect(); if (!m) return; const t = clamp((e.clientX - r.left) / r.width) * m.duration; if (t < m.known) { partPick = Music.Parts.at(m.parts, t); renderParts(); } };
+$('oneTap').onpointerdown = () => send({ one: true }); $('oneTap').onkeydown = e => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) send({ one: true }); };
+$('partFollow').onclick = () => { partPick = -1; renderParts(); };
+$('partKind').onclick = e => { const k = e.target.closest('button')?.dataset.v; if (k) editParts((m, i) => ({ parts: Music.Parts.setKind(m.parts, i, k, m.duration) })); };
+$('partMove').onclick = e => { const s = +e.target.closest('button')?.dataset.s; if (s) editParts((m, i) => { const parts = Music.Parts.move(m.parts, i, s, m.duration); return { parts, pick: i }; }); };
+$('partHere').onclick = () => editParts((m, i) => ({ parts: Music.Parts.move(m.parts, i, m.pos - m.parts[i][0], m.duration), pick: i }));
+$('partSplit').onclick = e => { const k = e.target.closest('button')?.dataset.v; if (k) editParts(m => m.pos === null ? null : { parts: Music.Parts.split(m.parts, m.pos, k, m.duration), follow: true }); };
+$('partDrop').onclick = () => editParts((m, i) => ({ parts: Music.Parts.drop(m.parts, i, m.duration), pick: Math.max(0, i - 1) }));
+$('partUndo').onclick = () => { const m = mapNow(); if (m && partUndo.length) { partPick = -1; applyParts(m, partUndo.pop()); } };
+$('partAuto').onclick = () => { const m = mapNow(); if (m) { partUndo.push(m.parts); partPick = -1; applyParts(m, null); } };
+$('partSplit').innerHTML = Object.entries(PARTS).map(([k, t]) => `<button data-v="${k}"><b style="background:${t[1]}"></b>${t[0]}</button>`).join('');
+$('partMove').innerHTML = [-5, -1, -.2, .2, 1, 5].map(s => `<button data-s="${s}" aria-label="Start ${Math.abs(s)} seconds ${s < 0 ? 'earlier' : 'later'}">${s < 0 ? '−' : '+'}${Math.abs(s)}</button>`).join('');
 $('tapname').onchange = e => { pl.tap.name = e.target.value.trim(); const k = knownSong(); if (k) { pl.setTapTempo(k.bpm); taps = []; $('tapBtn').textContent = 'Tap: ' + k.bpm + ' BPM'; } refreshSong(); };
 // Music Assistant, only inside the Home Assistant add-on
 const bridgeChanged = () => { const m = pl.remote; $('maState').textContent = !m ? 'Connecting to the add-on' : !m.connected ? 'Waiting for Music Assistant' : !m.playing ? 'Connected, nothing is playing' : pl.remoteSong || 'Playing';
   $('maNote').textContent = !m || !m.connected ? `Music Assistant should find the player "${m?.player || 'Light desk'}" by itself.` : !m.playing ? `Group "${m.player}" with your speaker in Music Assistant and start music on that group.` : !m.locked ? 'Finding the tempo.' : `Beats from ${m.beatSource}.`;
-  if (pl.kind === 'bridge') { if (pl.song !== bridgeSong) { bridgeSong = pl.song; refreshSong(); } } }; let bridgeSong = '';
+  if (pl.kind === 'bridge') { if (pl.song !== bridgeSong) { bridgeSong = pl.song; refreshSong(); renderTimeline(); } else renderParts(); } }; let bridgeSong = '';
 
 // Fixture editor
 let pid = rig.profiles[0].id, rigUndo = [], highlightTimer, openFixture = -1; const P = () => rig.profiles.find(p => p.id === pid) || rig.profiles[0];
@@ -302,6 +335,7 @@ const SHARED = {
 const NOBODY = { hold: -1, blinder: false, strobe: false }; let pulse = false, others = NOBODY, synced = null, online = false, off = false, sent = 0, lastSync = 0, lastLive = '', liveAt = 0, serverDmx = null; const unconfirmed = {};
 const readShared = k => JSON.stringify(SHARED[k][0]()), send = o => { if (pl.ws?.readyState === 1) pl.ws.send(JSON.stringify(o)); };
 pl.onDesk = m => {
+  if (m.map !== undefined) { songMap = m.map; renderTimeline(); return; }
   if (m.closed) { online = false; serverDmx = null; others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
   if (m.power !== undefined) { off = !m.power; $('offBox').hidden = !off; if (off) online = false; }
   if (m.live) others = m.live; if (m.dmx) serverDmx = m.dmx; if (m.song) { deskSong = m.song; refreshSong(); } if (m.ack) for (const k in unconfirmed) if (unconfirmed[k] === m.ack) delete unconfirmed[k];
@@ -325,7 +359,9 @@ const frame = () => { const now = performance.now(), dt = Math.min(.1, (now - la
   if (frameCount++ % 8 === 0) { renderNotice(); const i = en.info, who = { auto: 'Auto: ', scene: preview ? window.BRIDGE ? 'Preview on this screen: ' : 'Preview: ' : 'Preset: ', base: '' }[i.source];
     $('look').textContent = message || (window.BRIDGE && !online ? 'Not connected. Changes are sent later.' : hasOverrides() && i.source === 'auto' ? 'Auto with your effects' : who + i.name) + (i.palette && i.source === 'auto' && (online || !window.BRIDGE) ? ', ' + i.palette : '');
     const nt = Math.ceil(m.nextIn / 4); $('bar').textContent = `${PARTS[m.section][0]}, ${m.bpm.toFixed(1).replace('.0', '')} BPM, bar ${Math.max(1, Math.floor(m.beat / 4) + 1)}` + (m.next ? `, ${PARTS[m.next][0]} in ${nt}` : '');
-    const z = L.querySelector('i'); if (z) { const p = pl.time() / pl.duration * 100; z.style.left = p + '%'; L.setAttribute('aria-valuenow', Math.round(p)); }
+    const M = mapNow(); if (M && (M.known < M.duration ? Math.abs(M.known - mapDrawn) > 1 : mapDrawn !== M.known)) renderTimeline(); if (!M !== L.hidden) renderTimeline();
+    if (M) { const p = (M.pos ?? 0) / M.duration * 100, on = screen === 'song' && !$('partsBox').closest('[data-o-tab]').hidden; L.setAttribute('aria-valuenow', Math.round(p)); for (const z of [L, $('partMap')]) { const c = z.querySelector('i'); if (c) { c.style.left = p + '%'; c.hidden = M.pos === null; } }
+      if (on) { $('partPos').textContent = M.pos === null ? 'Paused' : `${clock(M.pos)} of ${clock(M.duration)}`; const j = Music.Parts.at(M.parts, M.pos ?? 0); if (partPick < 0 && j !== partShown) { partShown = j; renderParts(); } } }
     if (screen === 'fixtures' && !$('dmx').closest('.fe').hidden) { const d = serverDmx || LightEngine.toDmx(fx, rig, pos); cells.forEach(c => c.textContent = d[c.dataset.c]); } }
 };
 const loop = () => { requestAnimationFrame(loop); frame(); }; // an error in one frame must not stop the page
@@ -333,7 +369,7 @@ tabs('etabs', [['color', 'Color', 'color'], ['movement', 'Move', 'movement'], ['
 tabs('fgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash', 'beam']], group, v => { group = v; renderEffects(); renderArea(); });
 tabs('stabs', [['color', 'Color', 'color'], ['movement', 'Move', 'movement'], ['dimmer', 'Dimmer', 'dimmer'], ['gobo', 'Gobo', 'gobo'], ['more', 'Speed', 'tempo']], sceneTab, v => { sceneTab = v; renderScene(); });
 tabs('sgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash', 'beam']], presetGroup, v => { presetGroup = v; renderScene(); });
-tabs('songtabs', [['look', 'Look', 'eye'], ['character', 'Character', 'dimmer'], ['colors', 'Colors', 'color']], 'look', v => document.querySelectorAll('[data-o-tab]').forEach(e => e.hidden = e.dataset.oTab !== v));
+tabs('songtabs', [['look', 'Look', 'eye'], ['character', 'Character', 'dimmer'], ['colors', 'Colors', 'color'], ['parts', 'Parts', 'tempo']], 'look', v => document.querySelectorAll('[data-o-tab]').forEach(e => e.hidden = e.dataset.oTab !== v));
 tabs('ltabs', [['patch', 'Fixtures', 'fixtures'], ['aim', 'Limits', 'area'], ['profile', 'Profile', 'edit'], ['dmx', 'DMX', 'numbers'], ['general', 'General', 'tempo']], setupTab, v => { setupTab = v; document.querySelectorAll('[data-l-tab]').forEach(e => e.hidden = e.dataset.lTab !== v); setPulse(false); $('rigUndo').hidden = v === 'dmx' || v === 'general'; renderBackup(); aiming = v === 'aim'; tracing = false; if (aiming) pickCorner(corner); fitStage(); });
 setStrobe(strobeOk); fader('st', intensity); fader('of', offset); showLimits();
 setLatch(latch); setAuto(auto); $('memNote').textContent = `Character, colors and ratings are remembered in ${window.BRIDGE ? 'the add-on' : 'this browser'}.`; $('power').innerHTML = icon('power'); refreshSong(); renderScene(); renderTimeline(); renderArea(); renderEffects(); renderOverrides(); rigChanged(); showScreen();

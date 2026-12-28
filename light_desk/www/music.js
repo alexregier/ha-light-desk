@@ -113,7 +113,7 @@ class Player {
   /* Follows Music Assistant through the bridge of the Home Assistant add-on. */
   connect(onChange) {
     const open = () => { const ws = new WebSocket(new URL('ws', location.href).href.replace(/^http/, 'ws').split('#')[0]);
-      this.ws = ws; ws.onmessage = e => { const m = JSON.parse(e.data); if (m.connected === undefined) { this.onDesk?.(m); return; } const old = this.remote; m.at = performance.now() / 1000; this.remote = m; if (!old || ['connected', 'playing', 'title', 'artist', 'locked', 'beatSource'].some(k => old[k] !== m[k]) || !old.character !== !m.character) onChange(); };
+      this.ws = ws; ws.onmessage = e => { const m = JSON.parse(e.data); if (m.connected === undefined) { this.onDesk?.(m); return; } const old = this.remote; m.at = performance.now() / 1000; this.remote = m; if (!old || ['connected', 'playing', 'title', 'artist', 'locked', 'beatSource', 'one'].some(k => old[k] !== m[k]) || !old.character !== !m.character) onChange(); };
       ws.onclose = () => { this.remote = null; this.ws = null; this.onDesk?.({ closed: true }); onChange(); setTimeout(open, 2000); }; };
     open();
   }
@@ -136,8 +136,17 @@ class Player {
 /* Music Assistant state m, received dt seconds ago, continued until now. The add-on has already applied the light timing. */
 function follow(m, dt) {
   if (!m || !m.playing || m.bpm === undefined || dt > 3) return { beat: Date.now() / 1000 % 86400, bpm: 60, level: 0, section: 'calm', nth: 0, beatsIn: 0, len: Infinity, next: '', nextIn: Infinity, idle: true };
-  const d = dt * m.bpm / 60, end = Number.isFinite(m.nextIn); return { ...m, beat: m.beat + d, beatsIn: Math.max(0, m.beatsIn + d), nextIn: end ? m.nextIn - d : Infinity, len: m.section === 'build' && end ? m.beatsIn + m.nextIn : Infinity };
+  const d = dt * m.bpm / 60, end = Number.isFinite(m.nextIn); return { ...m, pos: Number.isFinite(m.pos) ? m.pos + dt : null, beat: m.beat + d, beatsIn: Math.max(0, m.beatsIn + d), nextIn: end ? m.nextIn - d : Infinity, len: m.section === 'build' && end ? m.beatsIn + m.nextIn : Infinity };
 }
-const api = { follow, LIBRARY, lookUp, Player, analyze, DEMO, DEMOS };
+/* Parts of a song as [[start in seconds, kind], ...], the first one at 0. Every edit returns a new list. */
+const Parts = {
+  tidy(l, end) { const out = []; for (const [at, kind] of [...l].sort((a, b) => a[0] - b[0])) { if (at >= end) continue; if (out.length && at - out.at(-1)[0] < .25) out.pop(); if (out.at(-1)?.[1] !== kind) out.push([Math.max(0, at), kind]); } if (out.length) out[0] = [0, out[0][1]]; return out; },
+  at: (l, t) => Math.max(0, l.findLastIndex(p => p[0] <= t)),
+  setKind: (l, i, kind, end) => Parts.tidy(l.map((p, j) => j === i ? [p[0], kind] : p), end),
+  move: (l, i, by, end) => i < 1 ? l : Parts.tidy(l.map((p, j) => j === i ? [C(p[0] + by, l[i - 1][0] + 1, (l[i + 1]?.[0] ?? end) - 1), p[1]] : p), end),
+  split: (l, t, kind, end) => Parts.tidy([...l.filter(p => Math.abs(p[0] - t) >= .25), [t, kind]], end), // from t until the part there ends
+  drop: (l, i, end) => l.length < 2 ? l : Parts.tidy(l.filter((_, j) => j !== i), end),
+};
+const api = { Parts, follow, LIBRARY, lookUp, Player, analyze, DEMO, DEMOS };
 if (typeof module !== 'undefined') module.exports = api; else root.Music = api;
 })(this);

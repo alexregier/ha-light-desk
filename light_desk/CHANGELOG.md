@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Remembers how songs are built. After the first full play every peak is known in advance, so builds aim at it and the biggest peak gets the most light.
+- The song line is shown for Music Assistant too, with the current position.
+- Song, Parts: see and correct the parts by hand. Your corrections also improve the judgement of all other songs.
+- Finds the chorus with time-stamped lyrics from lrclib.net, already the first time a song plays. Only times are stored, no text. Can be turned off with the option `online_lyrics`.
+- Finds the first beat of the bar, and light changes land on it. Can be corrected with "This is beat one".
+
 ## 0.4.4
 
 - Room limits may point to walls and above horizontal. The map shows where up begins.

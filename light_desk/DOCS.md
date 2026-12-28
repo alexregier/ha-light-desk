@@ -27,7 +27,15 @@ It needs a 64-bit system (Raspberry Pi 4 or 5 recommended).
 
 Under Setup, Limits, save four corners for each lamp: back left, back right, front right, front left. The beam then stays inside that area, however the lamp is mounted. Back is the wall behind the lamps, front is the audience. Front corners may be on a wall or point up. To save time, set one lamp, copy its limits to the others, then pick each one and move its "Whole area" until the beams meet. "Show other fixtures" lights the same corner with all of them. "Movement area" under Effects narrows it live.
 
+## Song parts
+
+The first time a song plays, the add-on listens and guesses calm, build and peak as they come. It notes the loudness and judges the whole song afterwards. From then on all parts are known in advance. It needs songs with a known length between 20 seconds and 20 minutes, not radio streams.
+
+Under Song, Parts, you can pick a part, change what it is, move its start, join it or begin a new one at the current moment. What you set always wins. The limits between calm, build and peak for all other songs also follow your corrections.
+
 ## Options
+
+- `online_lyrics`: asks lrclib.net for time-stamped lyrics to find the chorus. Artist, title and length of the song are sent. Only times are kept, never the text. On by default.
 
 - `player_name`: name shown in Music Assistant.
 - `sendspin_port`: change it if the log says the port is in use.

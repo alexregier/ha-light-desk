@@ -23,6 +23,9 @@ class Analyzer:
         f = np.fft.rfftfreq(WIN, 1 / sample_rate)
         self.bands = [(f >= a) & (f < b) for a, b in ((30, 160), (160, 2000), (2000, 9000))]
         self.window = np.hanning(WIN).astype(np.float32)
+        edges = 110 * 2 ** (np.arange(41) / 9)  # 40 bands of notes, to notice when the chord changes
+        self.notes = np.stack([(f >= a) & (f < b) if ((f >= a) & (f < b)).any() else np.abs(f - (a + b) / 2) == np.abs(f - (a + b) / 2).min() for a, b in zip(edges, edges[1:], strict=False)]).astype(np.float32)
+        self.ease = (0.0, 0.0)  # learned from corrections: shifts the limits for calm and peak, in dB
         self.reset()
 
     def reset(self) -> None:
@@ -30,6 +33,9 @@ class Analyzer:
         self.t0: float | None = None  # play time of frame 0
         self.db = np.zeros((0, 3), np.float32)  # loudness per band
         self.onset = np.zeros(0, np.float32)
+        self.tone = np.zeros((0, 40), np.float32)  # loudness per note band
+        self.changes: list[tuple[int, float]] = []  # per beat of this song: number, how much the harmony changed there
+        self.one = ""  # how we know which beat is the first of a bar: '', 'heard', 'told'
         # Analysis runs ahead of playback, so older tempo values are still needed: (time, beat at that time, bpm)
         self.anchors: list[tuple[float, float, float]] = [(0.0, 0.0, 120.0)]
         self.locked = False
@@ -55,10 +61,11 @@ class Analyzer:
             self.reset()
             self.t0 = self.song_t = self.since = play_time
         self.buf = np.concatenate([self.buf, mono])
-        rows, flux = [], []
+        rows, flux, tones = [], [], []
         while len(self.buf) >= WIN:
             spec = np.abs(np.fft.rfft(self.buf[:WIN] * self.window)) ** 2
             rows.append([10 * math.log10(float(spec[b].sum()) / WIN**2 * 8 + 1e-9) for b in self.bands])
+            tones.append(np.sqrt(self.notes @ spec.astype(np.float32)))
             self.buf = self.buf[self.hop :]
         if not rows:
             return
@@ -69,9 +76,10 @@ class Analyzer:
         flux = rise @ np.array([1.6, 0.7, 0.9], np.float32)
         self.db = np.concatenate([self.db, new])
         self.onset = np.concatenate([self.onset, flux])
+        self.tone = np.concatenate([self.tone, np.array(tones, np.float32)])
         if len(self.db) > KEEP + 1000:
             drop = len(self.db) - KEEP
-            self.db, self.onset = self.db[drop:], self.onset[drop:]
+            self.db, self.onset, self.tone = self.db[drop:], self.onset[drop:], self.tone[drop:]
             self.t0 += drop / RATE
             self.last_track -= drop
             self.last_part -= drop
@@ -82,6 +90,7 @@ class Analyzer:
         if n - self.last_track >= 40:
             self.last_track = n
             self.track()
+            self.find_one()
         if n - self.last_part >= 25 and in_song >= 300:
             self.last_part = n
             self.find_part()
@@ -105,7 +114,8 @@ class Analyzer:
         if self.t0 is None:
             return
         i = max(0, int((from_time - self.t0) * RATE))
-        self.db, self.onset, self.buf = self.db[:i], self.onset[:i], self.buf[:0]
+        self.db, self.onset, self.tone, self.buf = self.db[:i], self.onset[:i], self.tone[:i], self.buf[:0]
+        self.changes, self.one = [], ""  # the count starts again
         self.t0 = from_time - i / RATE if i else from_time
         self.parts = [p for p in self.parts if p[0] < from_time]
         self.anchors = [a for a in self.anchors if a[0] < from_time] or self.anchors[:1]
@@ -128,6 +138,7 @@ class Analyzer:
         self.next_song, self.song_t, self.since, self.locked, self.votes = None, at, at, False, 0
         self.parts = [p for p in self.parts if p[0] < at - 0.5] + [(at, "calm", 0)]
         self.want, self.verse = ("", 0.0, 0), -60.0
+        self.changes, self.one = [], ""
 
     def add_beat(self, at: float, downbeat: bool) -> None:
         """A beat that Music Assistant worked out itself. Better than ours, so it wins."""
@@ -218,6 +229,57 @@ class Analyzer:
         err = now_beat - round(now_beat)
         self.anchor(at, now_beat - err * (0.15 if abs(err) > 0.3 else 0.4), self.bpm + 0.25 * (best[1] - self.bpm))
 
+    # --- the first beat of a bar ---
+    def find_one(self) -> None:
+        """Chords nearly always change on the first beat of a bar. That is measured per beat until one of the four stands out."""
+        if self.one or not self.locked or (self.external and self.external[-1][0] > self.end_time - 6):
+            return
+        begin = max(self.song_t, self.since)
+        n = self.changes[-1][0] + 1 if self.changes else math.ceil(self.beat_at(begin)) + 1
+        while True:
+            at, beat, bpm = self.anchor_at(self.end_time)
+            t = [at + (n + k - beat) * 60 / bpm for k in (-1, 0, 1)]
+            if t[2] > self.end_time - 0.1:
+                break
+            i = [int((x - self.frame_time(0)) * RATE) for x in t]
+            if i[0] >= 0:
+                a, b = (self.tone[x + 6 : y - 3].mean(0) for x, y in ((i[0], i[1]), (i[1], i[2])))
+                a, b = a / (np.linalg.norm(a) + 1e-6), b / (np.linalg.norm(b) + 1e-6)
+                self.changes.append((n, float(1 - a @ b)))
+            n += 1
+        if len(self.changes) < 32:
+            return
+        num, x = np.array([c[0] for c in self.changes]), np.array([c[1] for c in self.changes])
+        x = np.minimum(x, np.percentile(x, 95))  # a new part is one change, not proof
+        mean = np.array([x[num % 4 == k].mean() for k in range(4)])
+        best = int(mean.argmax())
+        rest = np.delete(mean, best)
+        noise = x[num % 4 != best].std() / math.sqrt(len(x) / 4) + 1e-6
+        if mean[best] - rest.max() > 3.5 * noise and mean[best] > 1.25 * rest.max():
+            self.shift(self.end_time, -best)
+            self.one = "heard"
+
+    def shift(self, t: float, by: int) -> None:
+        """Counts the beats differently from t on, by at most two."""
+        by = (by + 1) % 4 - 1
+        if by:
+            now = (t, self.beat_at(t) + by, self.anchor_at(t)[2])
+            self.anchors = [a for a in self.anchors if a[0] < t] + [now] + [(a, b + by, v) for a, b, v in self.anchors if a > t]
+        self.changes = []
+
+    def tell_one(self, at: float, t: float) -> bool:
+        """The beat at this time is the first of a bar. Counts from t on."""
+        if not self.locked:
+            return False
+        self.shift(t, -(round(self.beat_at(at)) % 4))
+        self.one = "told"
+        return True
+
+    def to_one(self, t: float) -> float:
+        """Seconds from t to the closest first beat, negative if it is over."""
+        b = self.beat_at(t)
+        return (4 * round(b / 4) - b) * 60 / self.anchor_at(t)[2]
+
     # --- song parts ---
     def gap(self, i: int) -> float:
         """How many dB the sound around frame i is below the loud parts of this song.
@@ -238,9 +300,10 @@ class Analyzer:
         start, name, _ = self.parts[-1]
         g, level = self.gap(i), float(np.maximum(self.db[max(0, i - 70) : i + 70], -60).mean())
         age, song_age = (t - start) * self.bpm / 60, t - self.song_t
-        if level < -50 or g > 7.5 or (name == "calm" and g > 6):
+        calm, peak = self.ease
+        if level < -50 or g > 7.5 + calm or (name == "calm" and g > 6 + calm):
             new = "calm"
-        elif g < 2 or (name == "drop" and g < 3):
+        elif g < 2 + peak or (name == "drop" and g < 3 + peak):
             # The first loud part is usually a verse. Only a step up from it, or time, makes a peak.
             seen = [p for p in self.parts if p[1] == "build" and p[0] >= self.song_t - 0.1]
             stepped = bool(seen) and level > self.verse + 1.5 and song_age > 15
@@ -294,20 +357,43 @@ class Analyzer:
         }
 
     # --- output ---
-    def state(self, t: float) -> dict:
-        beat = self.beat_at(t)
+    def loudness(self, a: float, b: float) -> np.ndarray | None:
+        """Mean loudness per band between two times, None if that audio is not here."""
+        if self.t0 is None:
+            return None
+        i, j = (int((t - self.frame_time(0)) * RATE) for t in (a, b))
+        return self.db[i:j].mean(0) if 0 <= i < j <= len(self.db) else None
+
+    def on_beat(self, t: float, exact: bool = True) -> float:
+        """The time of the beat closest to t. Not exact: the start of a bar if one is close."""
+        if not self.locked:
+            return t
+        at, beat, bpm = self.anchor_at(t)
+        b = self.beat_at(t)
+        n = 4 * round(b / 4)
+        if exact or not self.one or abs(n - b) > 1.6:
+            n = round(b)
+        return at + (n - beat) * 60 / bpm
+
+    def around(self, t: float) -> dict:
+        """The part that plays at t, as heard."""
         i = bisect.bisect_right([p[0] for p in self.parts], t) - 1
         start, name, nth = self.parts[i] if i >= 0 else (t, "calm", 0)
         following = self.parts[i + 1] if i + 1 < len(self.parts) else None
+        return {"section": name, "start": start, "nth": nth, "next": following[1] if following else "", "end": following[0] if following else None, "size": None}
+
+    def state(self, t: float, known: dict | None = None) -> dict:
+        """known: the part that plays at t with its start and end, if this song was heard before."""
+        beat, bpm = self.beat_at(t), self.anchor_at(t)[2]
+        p = known or self.around(t)
         k = int((t - self.frame_time(0)) * RATE) if self.t0 is not None else -1
         level = 0.0
         if 0 <= k < len(self.db):
             ref = float(np.percentile(self.db[max(0, k - 1500) : k + 1].max(1), 95))
             level = min(1.0, max(0.0, 1 + (float(self.db[k].max()) - ref) / 24))
         return {
-            "beat": beat, "bpm": round(self.anchor_at(t)[2], 2), "level": round(level, 3), "section": name, "nth": nth,
-            "beatsIn": max(0.0, (t - start) * self.anchor_at(t)[2] / 60),
-            "next": following[1] if following else "", "nextIn": (following[0] - t) * self.anchor_at(t)[2] / 60 if following else None,
-            "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis",
+            "beat": beat, "bpm": round(bpm, 2), "level": round(level, 3), "section": p["section"], "nth": p["nth"], "beatsIn": max(0.0, (t - p["start"]) * bpm / 60),
+            "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"],
+            "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one,
             "ahead": round(max(0.0, self.end_time - t), 2),
         }
