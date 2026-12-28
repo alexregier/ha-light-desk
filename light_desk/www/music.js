@@ -140,12 +140,15 @@ function follow(m, dt) {
 }
 /* Parts of a song as [[start in seconds, kind], ...], the first one at 0. Every edit returns a new list. */
 const Parts = {
-  tidy(l, end) { const out = []; for (const [at, kind] of [...l].sort((a, b) => a[0] - b[0])) { if (at >= end) continue; if (out.length && at - out.at(-1)[0] < .25) out.pop(); if (out.at(-1)?.[1] !== kind) out.push([Math.max(0, at), kind]); } if (out.length) out[0] = [0, out[0][1]]; return out; },
+  // Neighbours of the same kind may stay, so a part can be split first and changed afterwards. joined() makes one of them at part i.
+  tidy(l, end) { const out = []; for (const [at, kind] of [...l].sort((a, b) => a[0] - b[0])) { if (at >= end) continue; if (out.length && at - out.at(-1)[0] < .25) out.pop(); out.push([Math.max(0, at), kind]); } if (out.length) out[0] = [0, out[0][1]]; return out; },
+  joined: (l, i) => l.filter((p, j) => !((j === i || j === i + 1) && j > 0 && l[j - 1][1] === p[1])),
   at: (l, t) => Math.max(0, l.findLastIndex(p => p[0] <= t)),
-  setKind: (l, i, kind, end) => Parts.tidy(l.map((p, j) => j === i ? [p[0], kind] : p), end),
+  setKind: (l, i, kind, end) => Parts.tidy(Parts.joined(l.map((p, j) => j === i ? [p[0], kind] : p), i), end),
   move: (l, i, by, end) => i < 1 ? l : Parts.tidy(l.map((p, j) => j === i ? [C(p[0] + by, l[i - 1][0] + 1, (l[i + 1]?.[0] ?? end) - 1), p[1]] : p), end),
-  split: (l, t, kind, end) => Parts.tidy([...l.filter(p => Math.abs(p[0] - t) >= .25), [t, kind]], end), // from t until the part there ends
-  drop: (l, i, end) => l.length < 2 ? l : Parts.tidy(l.filter((_, j) => j !== i), end),
+  split(l, t, kind, end) { const n = Parts.tidy([...l.filter(p => Math.abs(p[0] - t) >= .25), [t, kind]], end); return Parts.joined(n, Parts.at(n, t)); }, // another kind from t until the part there ends
+  cut: (l, t, end) => l.some(p => Math.abs(p[0] - t) < 1) || t > end - 1 ? l : Parts.tidy([...l, [t, l[Parts.at(l, t)][1]]], end), // two parts of the same kind
+  drop: (l, i, end) => l.length < 2 ? l : Parts.tidy(Parts.joined(l.filter((_, j) => j !== i), i), end),
 };
 const api = { Parts, follow, LIBRARY, lookUp, Player, analyze, DEMO, DEMOS };
 if (typeof module !== 'undefined') module.exports = api; else root.Music = api;

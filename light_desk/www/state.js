@@ -67,17 +67,21 @@ class Desk {
       this.heard = { name, avoid: this.recent, mood: !!o?.mood, since: t, checks: o ? num(o.checks, 1, 3, 1) : 0, bpm: o?.bpm || (m.locked ? m.bpm : null), character: cleanChar(o?.character), theme: o?.theme || null,
         listening: !o }; return;
     }
-    const h = this.heard; if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
+    const h = this.heard, fresh = h.section !== m.section || h.turn !== (m.turn || 0); h.section = m.section; h.turn = m.turn || 0;
+    // Better values choose other looks, so they wait for the next part instead of changing the picture in the middle of one.
+    const adopt = c => { if (h.character && !h.listening && !(Number.isFinite(m.pos) && m.pos < 10)) { h.wait = c; return; } h.character = c; h.listening = false; this.profile = null; };
+    if (h.wait && fresh) { h.character = h.wait; h.wait = null; this.profile = null; this.song(); this.remember(); }
+    if (!h.bpm && m.locked) { h.bpm = m.bpm; this.profile = null; }
     if (m.mood && !h.mood && m.character) { // the catalog knows this song. What was measured stays, and the colors are only chosen again at its very start
-      const { hardness, dynamics } = h.character || {}, early = Number.isFinite(m.pos) && m.pos < 10; h.mood = true; h.character = { ...m.character, ...(Number.isFinite(hardness) && { hardness }), ...(Number.isFinite(dynamics) && { dynamics }) };
-      h.checks = Math.max(1, h.checks); if (early || h.listening) h.theme = null; h.listening = false; this.profile = null; this.song(); this.remember(); return; }
+      const { hardness, dynamics } = h.character || {}, early = Number.isFinite(m.pos) && m.pos < 10; h.mood = true; if (early || h.listening) h.theme = null;
+      adopt({ ...m.character, ...(Number.isFinite(hardness) && { hardness }), ...(Number.isFinite(dynamics) && { dynamics }) }); h.checks = Math.max(1, h.checks); this.song(); this.remember(); return; }
     if (!m.character || t - h.since < [0, 30, 75, Infinity][h.checks]) return;
-    h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) { h.character = m.character; h.listening = false; this.profile = null; }
+    h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) adopt(m.character);
     this.song(); this.remember();
   }
   /* Everything about the current song, also what was set by hand */
   forget(t) { const n = this.heard.name; this.memory.delete(n); this.doc.songs = Object.fromEntries(Object.entries(this.doc.songs).filter(([k]) => k !== n)); this.heard = { name: n, avoid: this.recent, since: t - 1, checks: 0, bpm: this.music?.locked ? this.music.bpm : null, character: null, theme: null, listening: true }; this.profile = null; }
-  remember() { const { name, bpm, character, theme, checks, mood } = this.heard; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 3, bpm, character, theme, checks, mood: !!mood }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
+  remember() { const { name, bpm, theme, checks, mood, wait } = this.heard, character = wait || this.heard.character; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 3, bpm, character, theme, checks, mood: !!mood }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
   song() {
     const h = this.heard, variant = this.doc.songs[h.name]?.variant | 0;
     if (h.variant !== undefined && h.variant !== variant) { h.theme = null; this.profile = null; } // "another variant" may pick new colors

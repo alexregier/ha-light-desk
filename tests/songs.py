@@ -34,10 +34,27 @@ j=play(Listener(lib),jump=(10,60));ok('a jump stays right',j[0]>.9,f'{j[0]:.0%}'
 D2=pathlib.Path(tempfile.mkdtemp());l2=Library(D2,wr);A=Listener(l2);play(A,end=40);A.finish();h=l2.get('T','A',T);ok('half a song is kept, not judged',.3<h.heard<.6 and not h.parts,h.heard);B=Listener(l2);play(B,start=38);B.finish();h=l2.get('T','A',T);ok('the other half completes it',h.heard>.95 and bool(h.parts),h.heard)
 # by hand
 E1=Listener(lib);E1.start('T','A',T);E1.progress(0,0,1);E1.edit([[0,'calm'],[20,'drop'],[50,'calm']],0);ok('by hand wins',E1.parts_around(25,lambda t,e:t)['section']=='drop' and lib.get('T','A',T).mine==[(0,'calm'),(20,'drop'),(50,'calm')]);E1.edit(None,0);ok('back to automatic',E1.parts_around(60,lambda t,e:t)['section']!='calm' or not lib.get('T','A',T).mine)
-F=Listener(l2);l2.file('N','A',100.);F.start('N','A',100.);F.progress(0,0,1);F.live=[(0.,'calm'),(10.,'build')];F.edit([[0,'calm'],[8,'drop']],12);ok('by hand in the first play counts up to now',F.parts_around(9,lambda t,e:t)['section']=='drop' and F.parts_around(14,lambda t,e:t) is None,F.track())
+F=Listener(l2);l2.file('N','A',100.);F.start('N','A',100.);F.progress(0,0,1);F.live=[(0.,'calm'),(10.,'build')];F.edit([[0,'calm'],[8,'drop']],12);ok('by hand in the first play counts up to now',F.parts_around(9,lambda t,e:t)['section']=='drop' and F.parts_around(14,lambda t,e:t)['section']=='drop',F.track());F.live.append((13.,'verse'));ok('and holds until the next part',F.parts_around(14,lambda t,e:t) is None,F.track())
 for bad in ([],[[0,'x']],[['a','calm']],[[float('nan'),'calm']],'x',[[0]]):
     try:F.edit(bad,5);ok('bad parts refused',False,bad)
     except (ValueError,TypeError,IndexError,KeyError):pass
+# split, and called wrong
+def known():
+    x=Listener(Library(pathlib.Path(tempfile.mkdtemp()),wr));play(x);x.finish();y=Listener(x.library);y.start('T','A',T);y.progress(0,0,1);return y
+near=lambda t,e:t
+G=known();P=[list(x) for x in G.track()];k=next(i for i,x in enumerate(P) if x[1]=='drop');a,b=P[k][0],P[k+1][0];mid=(a+b)/2
+G.edit([*P[:k+1],[mid,'drop'],*P[k+1:]],T);ok('split parts stay two',len(G.track())==len(P)+1,G.track());q=G.parts_around(mid+1,near);ok('but are one for the light',abs(q['start']-a)<.1 and abs(q['end']-b)<.1,q)
+G.library.put(G.song);ok('also after loading',len(G.library.get('T','A',T).mine)==len(P)+1);G.edit([*P[:k+1],[mid,'verse'],*P[k+1:]],T);ok('one side changes alone',(G.parts_around(mid-1,near)['section'],G.parts_around(mid+1,near)['section'])==('drop','verse'))
+W=known();W.edit(None,0,[[a,b,'drop']]);at=lambda L,t:kind_at(L.track(),t);ok('wrong peak is judged again at once',at(W,mid)!='drop' and at(W,a-3)==kind_at(P,a-3),W.track());W.finish();s2=W.library.get('T','A',T);s2.judge(W.library.limits);ok('and not said again later',s2.wrong and kind_at(s2.parts,mid)!='drop',s2.parts)
+W.edit(None,0,[]);ok('undone it is as before',[x[1] for x in W.track()]==[x[1] for x in P],W.track())
+one=at(known(),mid);W.edit(None,0,[[a,b,'drop'],[a,b,'verse']]);ok('second try gives the third answer',at(W,mid)=='calm',W.track());W.edit(None,0,[[a,b,'drop'],[a,b,'verse'],[a,b,'calm']]);ok('after all three only the last counts',len(W.song.wrong)==1 and at(W,mid)!='calm',W.track())
+for k2,(u,v) in {q[1]:(q[0],e[0]) for q,e in zip(P,P[1:]+[[T]])}.items():
+    V=known();V.edit(None,0,[[u,v,k2]]);ok(f'{k2} called wrong is something else',at(V,(u+v)/2)!=k2,V.track())
+H=known();H.edit([x if i!=k else [x[0],''] for i,x in enumerate(P)],T,[[a,b,'drop']]);ok('emptied between parts set by hand',at(H,mid)!='drop' and len(H.song.mine)==len(P) and at(H,a-3)==kind_at(P,a-3),H.track());ok('lights still get a part there',H.parts_around(mid,near)['section'] in('calm','verse'))
+for bad in ([[5,3,'drop']],[[0,9,'x']],'x',[[0,float('nan'),'drop']]):
+    try:H.edit(None,0,bad);ok('bad list refused',False,bad)
+    except (ValueError,TypeError,IndexError,KeyError):pass
+U=Listener(Library(pathlib.Path(tempfile.mkdtemp()),wr));play(U,end=40);n=U.track();cur=n[-1];other='drop' if cur[1]!='drop' else 'verse';U.edit([*map(list,n),[39.9,other]],40);U.progress(1000.,40,1);t=1000.5;ok('new part right now holds in the first play',U.parts_around(t,near)['section']==other and U.parts_around(t+5,near)['section']==other,U.track())
 # lessons
 before=lib.limits;g=s.gaps();s.mine=[(p[0],'verse' if p[1]=='drop' and p[0]<40 else p[1]) for i,p in enumerate(s.parts)];s.upto=T;lib.put(s);ok('corrections teach',lib.lessons and lib.limits!=before and all(3<=v[0]<=12 and .5<=v[1]<=6 for v in lib.lessons.values()),f'{before} -> {lib.limits}');ok('lessons survive a restart',Library(D,wr).limits==lib.limits);s.mine=[];lib.put(s);ok('and are forgotten with the correction',lib.limits==before)
 lib.file('T','A',T).write_text('{"v":1,"cells":"!"}');ok('damaged file starts over',lib.get('T','A',T).plays==0)

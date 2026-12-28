@@ -24,6 +24,7 @@ jobs:
       - run: node tests/engine.js && node tests/aim.js
       - run: python tests/edge.py
       - run: python tests/songs.py
+      - run: python tests/accents.py
       - run: python tests/learn.py
       - run: python tests/power.py
   image:

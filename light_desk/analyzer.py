@@ -386,6 +386,26 @@ class Analyzer:
         following = self.parts[i + 1] if i + 1 < len(self.parts) else None
         return {"section": name, "start": start, "nth": nth, "next": following[1] if following else "", "end": following[0] if following else None, "size": None}
 
+    def accent(self, t: float) -> str:
+        """A moment that stands out from the music around it and is over within a bar: "stop" if the band pauses, "hit" if it is louder. Else "". """
+        if not self.locked or self.t0 is None:
+            return ""
+        at, beat, bpm = self.anchor_at(t)
+        now, first = math.floor(self.beat_at(t)), self.frame_time(0)
+        frames = [int((at + (now + k - beat) * 60 / bpm - first) * RATE) for k in range(-16, 6)]
+        if frames[0] < 0 or frames[18] > len(self.db):
+            return ""
+        beats = [self.db[a:b].max(1) for a, b in zip(frames, frames[1:], strict=False) if b <= len(self.db)]
+        for name, sign, least, v in (("stop", -1, 8, [x.max() for x in beats]), ("hit", 1, 3, [10 * np.log10(np.mean(10 ** (x / 10)) + 1e-9) for x in beats])):
+            x = sign * (np.array(v) - np.median(v))
+            limit = max(least, 4 * float(np.median(np.abs(x))))  # music that jumps around all the time has no outliers
+            begin = 16
+            while begin > 11 and x[begin - 1] > limit:
+                begin -= 1
+            if x[16] > limit and begin > 12 and x[17:].size and x[17 : begin + 5].min(initial=99) < limit / 2 and (x[:begin] > limit).sum() < 3:
+                return name
+        return ""
+
     def state(self, t: float, known: dict | None = None) -> dict:
         """known: the part that plays at t with its start and end, if this song was heard before."""
         beat, bpm = self.beat_at(t), self.anchor_at(t)[2]
@@ -397,7 +417,7 @@ class Analyzer:
             level = min(1.0, max(0.0, 1 + (float(self.db[k].max()) - ref) / 24))
         return {
             "beat": beat, "bpm": round(bpm, 2), "level": round(level, 3), "section": p["section"], "nth": p["nth"], "beatsIn": max(0.0, (t - p["start"]) * bpm / 60),
-            "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"],
+            "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"], "turn": p.get("turn", 0), "accent": self.accent(t),
             "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one if self.counted(t) else "",
             "ahead": round(max(0.0, self.end_time - t), 2),
         }

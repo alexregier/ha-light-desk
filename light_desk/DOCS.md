@@ -42,7 +42,11 @@ Without limits a lamp uses a square on the floor below it. If a lamp moves the w
 
 The first time a song plays, the add-on listens and guesses the parts as they come. It judges everything heard so far again every two seconds, so earlier parts may still change. It notes the loudness and judges the whole song afterwards. From then on all parts are known in advance. It needs songs with a known length between 20 seconds and 20 minutes, not radio streams.
 
-Under Song, Parts, you can pick a part, change what it is, move its start, join it or begin a new one at the current moment. What you set always wins. The limits between calm, verse and peak for all other songs also follow your corrections.
+Under Song, Parts, you can pick a part, change what it is, move its start, join it, split it anywhere or begin a new one at the current moment. What you set always wins. If a part is wrong and you do not know what is right, "Wrong, judge it again" empties it: the add-on fills it again at once, but not with the same answer.
+
+A part keeps its look as long as it sounds the same. The look only changes within a part where the sound changes for good, which is known from the second play on. A pause of the band or a single loud hit is shown for a moment inside the same look.
+
+The limits between calm, verse and peak for all other songs also follow your corrections.
 
 ## Options
 

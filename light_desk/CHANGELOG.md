@@ -4,6 +4,12 @@
 
 - Characters to choose from: indie, rock and punk. The left end of "Acoustic" is now called "amplified", because electric guitars belong there too.
 - Each character slider says what it does.
+- A part keeps its look as long as it sounds the same. Before, the look changed every 4 to 16 bars. Within a part it now changes only where the sound changes for good, for example when the drums come in. This needs one full play of the song.
+- Short moments that stand out are shown inside the same look: nearly dark while the band pauses, more light for a single loud hit. Works from the first play on.
+- While a new song is measured, its looks only change with the next part, not in the middle of one.
+- Song, Parts: "Wrong, judge it again" empties a part. The automatic fills it again at once, but not with the same answer, and remembers that for the next time.
+- Song, Parts: "Split" divides a part at any place. Both sides keep their kind until you change one, and the automatic leaves them alone.
+- Fixed: "A new part begins right now" and other changes to the current part were undone after a moment while a song played for the first time. They now hold until the next part begins.
 - More color themes to choose from for songs whose mood is known.
 
 ## 0.6.0

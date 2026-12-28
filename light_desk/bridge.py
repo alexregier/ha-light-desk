@@ -382,7 +382,7 @@ class Bridge:
         s = self.ear.song
         if s and (m.get("title"), m.get("artist")) == (s.title, s.artist):
             try:
-                self.ear.edit(m.get("parts"), m.get("upto", 0))
+                self.ear.edit(m.get("parts"), m.get("upto", 0), m.get("wrong") or [])
                 self.ease()
             except (TypeError, ValueError, IndexError, KeyError, OverflowError):
                 log.warning("Ignored unusable song parts")

@@ -1,5 +1,5 @@
 /* Light engine. No DOM, no audio: runs in the browser and unchanged in Node.
-   Input: music state m { beat, bpm, level, section, nth, beatsIn, len, next, nextIn }
+   Input: music state m { beat, bpm, level, section, nth, beatsIn, len, next, nextIn, turn, accent }
      section/next = 'calm' | 'verse' | 'build' | 'drop' | 'bridge' | 'outro'; nth = how many parts of this kind came before; nextIn in beats or Infinity
    A new source (such as Music Assistant) only has to deliver this object and a song key.
    rig = { profiles: [Profile], fixtures: [{ profile, address, ... }] }  Output: one state per fixture, plus toDmx(). */
@@ -98,7 +98,7 @@ const SCENES = [
 
 /* Song character: six values from 0 to 1, each with its name, both ends and what it does. The first four match what services such as ReccoBeats deliver. */
 const CHARACTER = {
-  energy: ['Energy', 'calm', 'powerful', 'More: brighter, faster and bigger moves'], valence: ['Mood', 'sad or dark', 'happy or bright', 'More: friendly colors, playful patterns'], danceability: ['Groove', 'free', 'danceable', 'More: bouncy patterns, looks change more often'],
+  energy: ['Energy', 'calm', 'powerful', 'More: brighter, faster and bigger moves'], valence: ['Mood', 'sad or dark', 'happy or bright', 'More: friendly colors, playful patterns'], danceability: ['Groove', 'free', 'danceable', 'More: bouncy patterns, more colors'],
   acousticness: ['Acoustic', 'amplified', 'acoustic', 'More: softer light, more washes, no blinder'], hardness: ['Hardness', 'soft', 'hard', 'More: crossing beams, hard patterns, more spots'], dynamics: ['Contrast', 'even', 'quiet to huge', 'More: fewer lamps in quiet parts, bigger peaks'],
 };
 const char = (energy, valence, danceability, acousticness, hardness, dynamics) => ({ energy, valence, danceability, acousticness, hardness, dynamics });
@@ -178,7 +178,6 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
   const accent = choice.custom || Math.min(...rgb(t[3])) > 150 ? 3 : 2; // the third color only if it is close to white, so no look falls out of the two main colors
   const colorful = clamp(.2 + .7 * playful + .25 * c.valence - .5 * edge), behavior = {
     blinder: c.energy < .45 || soft > .65 ? 0 : clamp((c.energy - .35) * 1.3 + .3 * c.dynamics), dark: c.energy > .5 && c.dynamics > .28, fill: c.energy > .55 && soft < .5,
-    bars: c.hardness > .7 && c.dynamics < .4 ? 16 : playful > .6 || c.energy > .9 ? 4 : c.energy < .4 ? 16 : 8, // how long a look stays
     fade: lerp(6, 1, c.energy), peak: lerp(.6, 1, clamp(c.energy * 1.2)), reach: lerp(.55, 1, clamp(.6 * c.energy + .5 * grand)),
   };
   const looks = {}, all = k => Object.keys(TRAITS[k]), moves = all('movement').filter(x => !STILL.includes(x)); // pickMovers decides who holds still
@@ -216,7 +215,7 @@ function songProfile(key, choice = {}, features = {}, taste = {}) {
     [playful > .55 ? 'Playful groove' : 'Straight feel', playful > .55 ? 'changing pairs, more colors' : 'regular, clear layouts'],
     [c.dynamics > .28 ? 'Clear contrast' : 'Little contrast', (behavior.dark ? 'dark moment before the peak' : 'no dark moment') + (behavior.blinder ? `, blinder at ${Math.round(behavior.blinder * 100)}%` : ', no blinder')],
     ['Lamps', whole ? `only ${KINDS[[...alone][0]]}, it is a small song` : alone.size ? 'all, at times only ' + [...alone].sort().reverse().map(x => KINDS[x]).join(' or only ') : 'always all'],
-    ['Looks', `the same one opens every peak, change every ${behavior.bars} bars`],
+    ['Looks', 'each part keeps its own, a new one only when the sound changes'],
   ];
   return { key, theme: t, auto, found, character: c, behavior, looks, reasons };
 }
@@ -226,8 +225,8 @@ const buildUp = m => { const known = isFinite(m.nextIn) && m.nextIn > 16, rise =
 const lookName = o => o.dimmer === 'off' ? LABELS[o.beamMovement] + ', ' + LABELS[o.beam] : LABELS[o.movement] + ', ' + LABELS[o.dimmer] + (o.gobo === 'open' ? '' : ', ' + LABELS[o.gobo]);
 function autopilot(m, intensity, song, k) {
   const l = song.looks[m.section] || song.looks.calm, bar = Math.floor(m.beatsIn / 4);
-  // Like a chorus, a part comes back with its own look. Every second phrase brings a variation, a different one each time.
-  const phrase = Math.floor(bar / song.behavior.bars), nth = m.nth || 0, look = { ...l[phrase % 2 ? 1 + (nth + (phrase >> 1)) % (l.length - 1) : 0] }, B = song.behavior;
+  // Like a chorus, a part comes back with its own look and keeps it. Only when its sound changes (m.turn) a variation comes, and with the next change the first look returns.
+  const turn = m.turn || 0, nth = m.nth || 0, look = { ...l[turn % 2 ? 1 + (nth + (turn >> 1)) % (l.length - 1) : 0] }, B = song.behavior;
   look.palette = song.theme[0];
   let dark = 1, blinder = 0, strobe = 0;
   if (m.section === 'build') {
@@ -240,8 +239,11 @@ function autopilot(m, intensity, song, k) {
     // m.size: a song heard before, so its biggest peak is known
     const grow = Number.isFinite(m.size) ? clamp(m.size) : clamp(nth / 2 + bar / 64); look.brightness *= lerp(.85, 1, grow); look.size *= lerp(.8, 1, grow); // the first peak keeps something back for the last
     if (m.beatsIn < 3 && intensity > .3) blinder = lerp(.75, 1, grow) * B.blinder * Math.exp(-1.6 * m.beatsIn);
-    if (B.fill && bar % 8 === 7 && intensity > .4) { look.dimmer = 'double'; look.beam = 'pulse'; } // small fill before the change
+    if (B.fill && bar > 3 && m.nextIn <= 4 && intensity > .4) { look.dimmer = 'double'; look.beam = 'pulse'; } // small fill in the last bar
   }
+  // A short outlier in the music is shown inside the same look: dark while the band pauses, more light for a hit.
+  if (m.accent === 'stop' && m.beatsIn >= 2) dark = Math.min(dark, lerp(.6, .1, song.character.energy));
+  if (m.accent === 'hit' && m.beatsIn >= 4) { look.brightness = Math.min(1, look.brightness * 1.35); blinder = Math.max(blinder, .5 * B.blinder * intensity * Math.exp(-1.2 * frac(m.beat))); }
   return { look, dark, blinder, strobe, fade: m.section === 'drop' ? .15 : m.section === 'build' ? 1 : B.fade };
 }
 
