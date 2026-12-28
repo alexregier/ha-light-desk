@@ -190,7 +190,7 @@ let deskSong = null; const heard = () => deskSong?.name === pl.song ? deskSong :
 let song; const bpmNow = () => pl.kind === 'tap' ? pl.tap.bpm : pl.kind === 'bridge' ? heard().bpm : pl.plan.bpm, choice = () => songs[pl.song] || {};
 const setChoice = o => { songs[pl.song] = { ...choice(), ...o }; const k = Object.keys(songs); if (k.length > 400) delete songs[k[0]]; refreshSong(); save(); };
 $('themes').innerHTML = themeButtons();
-$('character').innerHTML = Object.entries(CHARACTER).map(([k, [n, lo, hi]]) => `<label class="fader"><input type="range" id="c-${k}" min="0" max="100" aria-label="${n}, from ${lo} to ${hi}"><span>${icon(k)}${n}<small id="d-${k}"></small><output></output></span></label>`).join('');
+$('character').innerHTML = Object.entries(CHARACTER).map(([k, [n, lo, hi, does]]) => `<div><label class="fader"><input type="range" id="c-${k}" min="0" max="100" aria-label="${n}, from ${lo} to ${hi}" aria-describedby="e-${k}"><span>${icon(k)}${n}<small id="d-${k}"></small><output></output></span></label><p class="muted hint" id="e-${k}">${does}</p></div>`).join('');
 $('presets').innerHTML = Object.entries(PRESETS).map(([k, [n, c]]) => `<button data-v="${k}"><span class="bars">${Object.keys(CHARACTER).map(x => `<i style="height:${c[x] * 100}%"></i>`).join('')}</span><span>${n}</span></button>`).join('');
 const knownSong = () => ['tap', 'bridge'].includes(pl.kind) || pl.kind === 'file' ? Music.lookUp(pl.song) : null;
 const measured = () => knownSong()?.character || (pl.kind === 'tap' ? null : pl.kind === 'bridge' ? heard().character : pl.plan.character);

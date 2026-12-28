@@ -96,10 +96,10 @@ const SCENES = [
   L('s8', 'Finale', { colors: ['#ffe020', '#ffffff'], movement: 'fan', tempo: 2, dimmer: 'full', beamMovement: 'fan', beam: 'pulse' }),
 ];
 
-/* Song character: six values from 0 to 1. The first four match what services such as ReccoBeats deliver. */
+/* Song character: six values from 0 to 1, each with its name, both ends and what it does. The first four match what services such as ReccoBeats deliver. */
 const CHARACTER = {
-  energy: ['Energy', 'calm', 'powerful'], valence: ['Mood', 'sad or dark', 'happy or bright'], danceability: ['Groove', 'free', 'danceable'],
-  acousticness: ['Acoustic', 'amplified', 'acoustic'], hardness: ['Hardness', 'soft', 'hard'], dynamics: ['Contrast', 'even', 'quiet to huge'],
+  energy: ['Energy', 'calm', 'powerful', 'More: brighter, faster and bigger moves'], valence: ['Mood', 'sad or dark', 'happy or bright', 'More: friendly colors, playful patterns'], danceability: ['Groove', 'free', 'danceable', 'More: bouncy patterns, looks change more often'],
+  acousticness: ['Acoustic', 'amplified', 'acoustic', 'More: softer light, more washes, no blinder'], hardness: ['Hardness', 'soft', 'hard', 'More: crossing beams, hard patterns, more spots'], dynamics: ['Contrast', 'even', 'quiet to huge', 'More: fewer lamps in quiet parts, bigger peaks'],
 };
 const char = (energy, valence, danceability, acousticness, hardness, dynamics) => ({ energy, valence, danceability, acousticness, hardness, dynamics });
 const PRESETS = {
