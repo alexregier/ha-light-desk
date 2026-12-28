@@ -33,6 +33,12 @@ const aimFx = (fx, pos, aim, rig, frames, { blackout, limits }) => { const [i, p
   f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; f.prism = false; if (f.wheel >= 0) f.wheel = Math.max(0, p.colorwheel.findIndex(c => !c.color2 && c.color.toLowerCase() === '#ffffff')); }); };
 /* Sync check: all lamps flash white on every beat, brighter on the first of four. Blackout and brightness limits still apply. */
 const pulseFx = (fx, beat, rig, { blackout, limits }) => { const v = Math.exp(-7 * E.frac(beat)) * (E.mod(Math.floor(beat), 4) ? .55 : 1); fx.forEach((f, i) => { const p = E.profileOf(rig, rig.fixtures[i]); f.strobe = f.blind = 0; f.dim = blackout ? 0 : v * limits[f.kind === 'spot' ? 'spot' : 'beam']; f.rgb = [255, 255, 255]; f.rgb2 = null; f.gobo = 'open'; if (f.wheel >= 0) f.wheel = E.nearestColor(p, f.rgb); }); };
+/* Wheel check: lamps of one profile stand still in white light and switch between two far positions of a wheel, dark for as long as the profile says.
+   test = [number of the profile, 0 color wheel or 1 gobo wheel] */
+const WHEEL_TEST = 1.5; // seconds between changes
+const wheelFx = (fx, pos, t, test, rig, frames, { blackout, limits }) => { const p = rig.profiles[test[0]], list = p && (test[1] ? p.gobos : p.colorwheel), other = list ? list.length >> 1 : 0, second = E.mod(Math.floor(t / WHEEL_TEST), 2), since = E.mod(t, WHEEL_TEST) * 1000;
+  fx.forEach((f, i) => { const on = p && list.length > 1 && E.profileOf(rig, rig.fixtures[i]) === p; f.strobe = f.blind = 0; f.dim = on && !blackout && since >= (test[1] ? p.goboDark : p.colorDark) ? Math.min(.8, limits[f.kind === 'spot' ? 'spot' : 'beam']) : 0; if (!on) return;
+    pos[i] = E.Aim.solve(frames[i].at(0, .5), pos[i], p, 9, null, true); const at = second ? other : 0, c = p.colorwheel[test[1] ? 0 : at]; f.gobo = test[1] ? p.gobos[at].pattern : 'open'; f.prism = false; if (c && f.wheel >= 0) { f.wheel = test[1] ? 0 : at; f.rgb = E.rgb(c.color); f.rgb2 = c.color2 ? E.rgb(c.color2) : null; } }); };
 /* A running automatic look as a preset. Size and speed of the look and of live effects become one value. */
 const lookToScene = (l, name, i) => { const fx = l.fx || {}, group = g => ({ ...fx[g], speed: fx[g]?.speed || l.tempo, dimmerSpeed: fx[g]?.dimmerSpeed || l.dimmerTempo || 1, size: (fx[g]?.size ?? 1) * l.size, spread: (fx[g]?.spread ?? 1) * l.size });
   return sanitizeScene({ ...l, name, size: 1, tempo: 1, brightness: Math.max(.6, l.brightness), fx: { spot: group('spot'), beam: group('beam'), colorSpeed: fx.colorSpeed || 1 } }, i); };
@@ -46,10 +52,10 @@ class Desk {
   set(patch) { const out = {}; // valid ones are taken, the rest stays as it was
     for (const [k, v] of Object.entries(isObject(patch) ? patch : {})) if (Object.hasOwn(FIELDS, k)) { const c = FIELDS[k](v); if (c === null) continue; out[k] = this.doc[k] = c; if (k === 'songs' || k === 'taste') this.profile = null; if (k === 'rig') { this.engine.reset(); this.solver.reset(); } } return out; }
   /* What a page holds down right now. It has to repeat it, so a sleeping phone or lost connection lets go by itself. */
-  setLive(id, l, t) { const a = l?.aim, n = this.doc.rig.fixtures.length; this.clients.set(id, { t, since: this.clients.get(id)?.hold === l?.hold ? this.clients.get(id)?.since : t, hold: FIELDS.active(l?.hold), blinder: !!l?.blinder, strobe: !!l?.strobe, dmx: !!l?.dmx, pulse: !!l?.pulse, aim: Array.isArray(a) && (a.length === 3 || a.length === 5) && a.every(Number.isFinite) && a[0] >= 0 && a[0] < n ? [a[0] | 0, clamp(a[1], -360, 360), clamp(a[2], -180, 180), ...a.slice(3).map(x => clamp(x, -1, 1))] : null }); }
+  setLive(id, l, t) { const a = l?.aim, n = this.doc.rig.fixtures.length; this.clients.set(id, { t, since: this.clients.get(id)?.hold === l?.hold ? this.clients.get(id)?.since : t, hold: FIELDS.active(l?.hold), blinder: !!l?.blinder, strobe: !!l?.strobe, dmx: !!l?.dmx, pulse: !!l?.pulse, test: Array.isArray(l?.test) && l.test.length === 2 && l.test.every(Number.isInteger) && l.test[0] >= 0 && l.test[0] < 20 ? [l.test[0], l.test[1] ? 1 : 0] : null, aim: Array.isArray(a) && (a.length === 3 || a.length === 5) && a.every(Number.isFinite) && a[0] >= 0 && a[0] < n ? [a[0] | 0, clamp(a[1], -360, 360), clamp(a[2], -180, 180), ...a.slice(3).map(x => clamp(x, -1, 1))] : null }); }
   drop(id) { this.clients.delete(id); }
-  expire(t) { let any = false; for (const c of this.clients.values()) if (t - c.t > 5 && (c.hold >= 0 || c.blinder || c.strobe || c.dmx || c.aim || c.pulse)) { Object.assign(c, { hold: -1, blinder: false, strobe: false, dmx: false, aim: null, pulse: false }); any = true; } return any; }
-  live(except) { const l = { hold: -1, blinder: false, strobe: false, aim: null, pulse: false }; let newest = -1; for (const [id, c] of this.clients) { if (id === except) continue; if (c.hold >= 0 && c.since > newest) { newest = c.since; l.hold = c.hold; } l.blinder ||= c.blinder; l.strobe ||= c.strobe; l.pulse ||= c.pulse; if (c.aim) l.aim = c.aim; } return l; }
+  expire(t) { let any = false; for (const c of this.clients.values()) if (t - c.t > 5 && (c.hold >= 0 || c.blinder || c.strobe || c.dmx || c.aim || c.pulse || c.test)) { Object.assign(c, { hold: -1, blinder: false, strobe: false, dmx: false, aim: null, pulse: false, test: null }); any = true; } return any; }
+  live(except) { const l = { hold: -1, blinder: false, strobe: false, aim: null, pulse: false, test: null }; let newest = -1; for (const [id, c] of this.clients) { if (id === except) continue; if (c.hold >= 0 && c.since > newest) { newest = c.since; l.hold = c.hold; } l.blinder ||= c.blinder; l.strobe ||= c.strobe; l.pulse ||= c.pulse; l.test ||= c.test; if (c.aim) l.aim = c.aim; } return l; }
   setMusic(m, t) { if (m.playing && !['beat', 'bpm', 'level', 'beatsIn'].every(k => Number.isFinite(m[k]))) return; this.music = m; this.musicAt = t; this.listen(t); }
   /* What was measured of the current song. Pages get the same values, so they show the same looks as the lamps.
      The first measurement comes early, so it is checked twice and only replaced if the song turned out different. */
@@ -77,9 +83,9 @@ class Desk {
   }
   step(t, dt) { const d = this.doc, l = this.live(), rig = d.rig, scene = l.hold >= 0 ? l.hold : d.active, m = M.follow(this.music, t - (this.musicAt || 0));
     const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
-    if (l.pulse) pulseFx(fx, m.beat, rig, d);
+    if (l.pulse) pulseFx(fx, m.beat, rig, d); if (l.test) wheelFx(fx, pos, t, l.test, rig, this.solver.frames, d);
     if (l.aim && rig.fixtures[l.aim[0]]) aimFx(fx, pos, l.aim, rig, this.solver.frames, d); this.fx = fx; return E.toDmx(fx, rig, pos); }
 }
-const api = { FIELDS, TEMPORARY, defaults, Desk, sanitizeScene, cleanChoice, noOverrides, aimFx, pulseFx, lookToScene, profileFor };
+const api = { FIELDS, TEMPORARY, defaults, Desk, sanitizeScene, cleanChoice, noOverrides, aimFx, pulseFx, wheelFx, lookToScene, profileFor };
 if (node) module.exports = api; else root.DeskState = api;
 })(typeof window !== 'undefined' ? window : globalThis);
