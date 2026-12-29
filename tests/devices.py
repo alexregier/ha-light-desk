@@ -20,8 +20,8 @@ try:
     c.click('#pad3');c.click('#latch');w()
     c.click('nav [data-s=scenes]');c.click('#scenePick button:nth-child(6)');c.fill('#ebrightness','30');w();a.click('#scenePick button:nth-child(2)');a.fill('#ename','AAA');w();c.click('#undo');w();ok("undo keeps other people's edits",t(a,'#pad1' if 0 else '#scenePick button:nth-child(2)')=='AAA' and t(c,'#scenePick button:nth-child(2)')=='AAA')
     a.click('#ename');a.keyboard.type('B');c.click('#scenePick button:nth-child(7)');c.fill('#ebrightness','40');w();ok('typing is not interrupted',a.evaluate("document.activeElement.id")=='ename');a.keyboard.type('C');w();ok('typed name arrives',t(c,'#scenePick button:nth-child(2)').endswith('BC'),t(c,'#scenePick button:nth-child(2)'))
-    a.click('nav [data-s=live]');c.click('nav [data-s=live]');bb=a.locator('#pad2').bounding_box();a.mouse.move(bb['x']+20,bb['y']+30);a.mouse.down();w(400);c.click('#latch');w();a.mouse.up();w();ok('held pad releases after latch was switched on',t(c,'#look').startswith('Auto'),t(c,'#look'));c.click('#latch');w()
-    a.locator('body').press('2') if 0 else None;a.keyboard.down('2');a.keyboard.down('Shift');a.keyboard.up('Shift');a.keyboard.up('2');w();ok('number key releases',t(a,'#look').startswith('Auto'))
+    a.click('nav [data-s=live]');c.click('nav [data-s=live]');bb=a.locator('#pad2').bounding_box();a.mouse.move(bb['x']+20,bb['y']+30);a.mouse.down();w(400);c.click('#latch');w();a.mouse.up();w();ok('held pad releases after latch was switched on',t(c,'#look')=='Break light',t(c,'#look'));c.click('#latch');w()
+    a.locator('body').press('2') if 0 else None;a.keyboard.down('2');a.keyboard.down('Shift');a.keyboard.up('Shift');a.keyboard.up('2');w();ok('number key releases',t(a,'#look')=='Break light')
     # offline: the engine dies and comes back, a change made meanwhile arrives
     a.evaluate("window.cut=true");os.kill(P.pid,signal.SIGSTOP);time.sleep(8);w(500);os.kill(P.pid,signal.SIGCONT);w(200)
     a.evaluate("window.cut=false");w(3500);a.fill('#gspot','12');w(1500);ok('works again after a break',c.input_value('#gspot')=='12',c.input_value('#gspot'))
