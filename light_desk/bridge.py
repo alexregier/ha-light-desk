@@ -367,7 +367,28 @@ class Bridge:
     def picture(self) -> str:
         return json.dumps({"map": self.ear.picture()})
 
-    def forget(self, m: dict) -> bool:
+    def show(self, page: Page, stem) -> None:
+        """A song from the library, whether it plays or not."""
+        v = self.ear.viewer(str(stem))
+        page.send(json.dumps({"shown": v.picture() | {"id": stem} if v else None}))
+
+    async def list_songs(self, page: Page) -> None:
+        page.send(json.dumps({"library": await asyncio.get_running_loop().run_in_executor(self.slow, self.ear.library.overview)}))
+
+    def forget(self, m: dict) -> bool | str:
+        """True: the song that plays. A name: another one from the library."""
+        if m.get("id"):
+            v = self.ear.viewer(str(m["id"]))
+            if not v:
+                return False
+            if v is not self.ear:
+                s = v.song
+                self.ear.library.forget(s)
+                if self.ear.before and self.ear.before[4] is s:
+                    self.ear.before = ()
+                log.info("Forgot %s - %s", s.artist, s.title)
+                self.ease()
+                return f"{s.artist} - {s.title}" if s.artist else s.title
         s = self.ear.song
         if not s or (m.get("title"), m.get("artist")) != (s.title, s.artist):
             return False
@@ -378,15 +399,18 @@ class Bridge:
         self.ask()
         return True
 
-    def edit_parts(self, m: dict) -> None:
-        s = self.ear.song
+    def edit_parts(self, m: dict, page: Page) -> None:
+        ear = self.ear.viewer(str(m["id"])) if m.get("id") else self.ear
+        s = ear and ear.song
         if s and (m.get("title"), m.get("artist")) == (s.title, s.artist):
             try:
-                self.ear.edit(m.get("parts"), m.get("upto", 0), m.get("wrong") or [])
+                ear.edit(m.get("parts"), m.get("upto", 0), m.get("wrong") or [])
                 self.ease()
             except (TypeError, ValueError, IndexError, KeyError, OverflowError):
                 log.warning("Ignored unusable song parts")
         self.told = -1  # every page shows what really counts now
+        if m.get("id"):
+            self.show(page, m["id"])
 
     def update_engine(self) -> None:
         """Without music and open pages the light engine goes to sleep after a while and wakes up by itself."""
@@ -477,10 +501,14 @@ class Bridge:
                 elif isinstance(m, dict) and m.get("one") is True:
                     self.this_is_one()
                 elif isinstance(m, dict) and isinstance(m.get("forget"), dict):
-                    if self.forget(m["forget"]):
-                        self.to_engine(json.dumps({"forget": True}))
+                    if gone := self.forget(m["forget"]):
+                        self.to_engine(json.dumps({"forget": gone}))
+                elif isinstance(m, dict) and m.get("library") is True:
+                    await self.list_songs(page)
+                elif isinstance(m, dict) and "show" in m:
+                    self.show(page, m["show"])
                 elif isinstance(m, dict) and isinstance(m.get("parts"), dict):
-                    self.edit_parts(m["parts"])
+                    self.edit_parts(m["parts"], page)
                 else:
                     self.to_engine(json.dumps({"from": name, "msg": m}))
         finally:

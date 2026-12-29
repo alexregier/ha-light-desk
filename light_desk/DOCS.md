@@ -48,6 +48,16 @@ A part keeps its look as long as it sounds the same. The look only changes withi
 
 The limits between calm, verse and peak for all other songs also follow your corrections.
 
+## Song library
+
+The list button next to the song name shows every learned song. Pick one to look at its parts, colors and character and to change them, also while something else plays. The stage then shows this song on your screen only. "Unsure" marks songs whose parts could easily be wrong: one part fills nearly everything, or slightly different limits would give other parts.
+
+Tap a part under Song, Parts to see its light in a loop, without playing the song.
+
+## Light in breaks
+
+When the music stops, the lamps fade to a calm light. Brightness and color are under Setup, General. Zero is dark.
+
 ## Backup
 
 The backups of Home Assistant contain everything, also all learned songs. Under Setup, General you see how many songs that are, and you can copy your setup without the songs as text.

@@ -2,6 +2,9 @@
 
 ## 0.6.2
 
+- Song, Parts: tap a part and the stage shows its light in a loop, without playing the song. Only on this screen, the lamps go on with the music.
+- Song library: a button next to the song name lists all learned songs. Pick one to see and change its parts, colors and character while it does not play. Songs whose parts may well be wrong are marked as unsure.
+- Light in breaks: when the music stops, the lamps fade to a calm light. Brightness and color are under Setup, General.
 - Setup, General: shows how many songs are in the library, and that Home Assistant backs them up.
 - The backup text is now only your setup: presets, fixtures, movement area and brightness, and new also light timing, intensity and effects. What belongs to songs is no longer in it. Older backups can still be loaded completely.
 

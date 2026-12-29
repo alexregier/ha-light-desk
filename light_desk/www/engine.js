@@ -299,12 +299,15 @@ function compute(look, m, intensity, rig, area = AREA) {
 class Engine {
   constructor() { this.reset(); }
   reset() { this.key = ''; this.build = null; this.fade = 1; this.from = null; this.last = null; this.info = {}; }
-  /* ctl: { auto, scene (look or null), song (songProfile), intensity 0..1, strobeAllowed, blinder, strobe, blackout, area,
+  /* ctl: { auto, scene (look or null), song (songProfile), intensity 0..1, strobeAllowed, blinder, strobe, blackout, area, rest: { light, color } while no music plays,
      overrides: { spot: { movement, dimmer, gobo, speed, dimmerSpeed, size, spread, offset, depth, dimmerOffset }, beam: same without gobo, color, colors, palette, colorSpeed }, limits: { spot, beam } } */
   step(m, dt, ctl, rig = RIG) {
     if (this.last && this.last.length !== rig.fixtures.length) this.reset();
     let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
     if (ctl.scene) { look = ctl.scene; source = 'scene'; }
+    else if (ctl.auto && m.idle && ctl.rest) { // calm and still, from the washes if there are any
+      const wash = rig.fixtures.some(l => groupOf(profileOf(rig, l)) === 'beam'), c = ctl.rest.color;
+      look = L('rest', 'Break light', { colors: [c, c], color: 'split', movement: 'still', beamMovement: 'still', dimmer: wash ? 'off' : 'full', beam: 'full', brightness: ctl.rest.light, zoom: .8 }); x.fade = 5; source = 'rest'; }
     else if (ctl.auto) {
       const now = buildUp(m); this.build = m.section !== 'build' ? null : this.build == null ? now : this.build + clamp(now - this.build, -.3 * dt, .3 * dt);
       x = autopilot(m, ctl.intensity, ctl.song, this.build ?? 0); look = x.look; source = 'auto';
@@ -317,7 +320,7 @@ class Engine {
       look.name = { both: '', spot: 'Spots only, ', beam: 'Washes only, ' }[look.lamps] + lookName(look); look.id += look.lamps + look.movement + look.beamMovement; }
     else { look = L('base', 'Base light', { colors: ['#ffffff', '#ffcf9a'], dimmer: 'off', beam: 'full', brightness: .4 }); source = 'base'; }
     let ovr = '';
-    if (source !== 'scene' && ctl.overrides) { // live overrides replace single building blocks of the autopilot
+    if (source !== 'scene' && source !== 'rest' && ctl.overrides) { // live overrides replace single building blocks of the autopilot
       const U = ctl.overrides, S = U.spot || {}, B = U.beam || {}; look = { ...look };
       if (S.movement) look.movement = S.movement; if (S.dimmer) look.dimmer = S.dimmer; if (S.gobo) look.gobo = S.gobo;
       if (B.movement) look.beamMovement = B.movement; if (B.dimmer) look.beam = B.dimmer; look.fx = U;

@@ -20,6 +20,7 @@ const FIELDS = {
   scenes: v => SCENES.map((_, i) => sanitizeScene(Array.isArray(v) ? v[i] : null, i)), rig: v => { try { const r = E.sanitizeRig(v); return r.fixtures.length ? r : null; } catch (e) { return null; } },
   songs: v => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(x => isObject(x[1])).slice(-400).map(([k, o]) => { const w = cleanChoice(o); return [k.slice(0, 200), { theme: String(w.theme || '').slice(0, 30), custom: w.custom, variant: w.variant | 0, character: w.character }]; })), taste: cleanTaste, overrides: cleanOverrides,
   area: v => Object.fromEntries(['spot', 'beam'].map(g => [g, Object.fromEntries(['x', 'y', 'b', 'h'].map(k => [k, num(v?.[g]?.[k], k < 'l' ? 0 : -1, 1, E.AREA[g][k])]))])), limits: v => ({ spot: num(v?.spot, 0, 1, 1), beam: num(v?.beam, 0, 1, 1) }),
+  rest: v => ({ light: num(v?.light, 0, 1, .4), color: isHex(v?.color) ? v.color : '#ff9a4a' }), // light while no music plays
   intensity: v => num(v, 0, 100, 70), offset: v => num(v, -500, 500, 0), ownColors: v => Array.isArray(v) && v.length === 2 && v.every(c => isHex(c)) ? [...v] : ['#ff2030', '#2040ff'],
   strobeOk: v => v === true, latch: v => v === true, auto: v => v !== false, blackout: v => v === true, active: v => Number.isInteger(v) && v >= 0 && v < SCENES.length ? v : -1,
 };
@@ -46,7 +47,7 @@ const lookToScene = (l, name, i) => { const fx = l.fx || {}, group = g => ({ ...
 const profileFor = (name, heard, songs, taste) => { const k = M.lookUp(name); return E.songProfile(name, cleanChoice(songs[name]), { bpm: k?.bpm || heard?.bpm || 120, character: k?.character || heard?.character, theme: heard?.theme, avoid: heard?.avoid, listening: !k && heard?.listening }, taste); };
 
 class Desk {
-  constructor(saved = {}) { this.doc = defaults(saved); this.clients = new Map(); this.engine = new E.Engine(); this.solver = new E.Aim.Solver(); this.music = null; this.heard = { name: '' }; this.memory = new Map(Array.isArray(saved?.memory) ? saved.memory.filter(x => Array.isArray(x) && typeof x[0] === 'string' && isObject(x[1]) && x[1].v === 3).slice(-500) : []); // songs heard before
+  constructor(saved = {}) { this.doc = defaults(saved); this.clients = new Map(); this.engine = new E.Engine(); this.solver = new E.Aim.Solver(); this.music = null; this.heard = { name: '' }; this.memory = new Map(Array.isArray(saved?.memory) ? saved.memory.filter(x => Array.isArray(x) && typeof x[0] === 'string' && isObject(x[1]) && x[1].v === 3).slice(-1000) : []); // songs heard before
      this.profile = null; }
   toSave() { return { memory: [...this.memory], ...Object.fromEntries(Object.entries(this.doc).filter(([k]) => !TEMPORARY.includes(k))) }; }
   set(patch) { const out = {}; // valid ones are taken, the rest stays as it was
@@ -79,9 +80,9 @@ class Desk {
     h.checks++; if (!h.character || Object.keys(m.character).some(k => Math.abs(m.character[k] - h.character[k]) > .12)) adopt(m.character);
     this.song(); this.remember();
   }
-  /* Everything about the current song, also what was set by hand */
-  forget(t) { const n = this.heard.name; this.memory.delete(n); this.doc.songs = Object.fromEntries(Object.entries(this.doc.songs).filter(([k]) => k !== n)); this.heard = { name: n, avoid: this.recent, since: t - 1, checks: 0, bpm: this.music?.locked ? this.music.bpm : null, character: null, theme: null, listening: true }; this.profile = null; }
-  remember() { const { name, bpm, theme, checks, mood, wait } = this.heard, character = wait || this.heard.character; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 3, bpm, character, theme, checks, mood: !!mood }); if (this.memory.size > 500) this.memory.delete(this.memory.keys().next().value); }
+  /* Everything about a song, also what was set by hand */
+  forget(t, n = this.heard.name) { this.memory.delete(n); this.doc.songs = Object.fromEntries(Object.entries(this.doc.songs).filter(([k]) => k !== n)); if (n !== this.heard.name) return; this.heard = { name: n, avoid: this.recent, since: t - 1, checks: 0, bpm: this.music?.locked ? this.music.bpm : null, character: null, theme: null, listening: true }; this.profile = null; }
+  remember() { const { name, bpm, theme, checks, mood, wait } = this.heard, character = wait || this.heard.character; if (!this.music?.title || !character) return; this.memory.delete(name); this.memory.set(name, { v: 3, bpm, character, theme, checks, mood: !!mood }); if (this.memory.size > 1000) this.memory.delete(this.memory.keys().next().value); }
   song() {
     const h = this.heard, variant = this.doc.songs[h.name]?.variant | 0;
     if (h.variant !== undefined && h.variant !== variant) { h.theme = null; this.profile = null; } // "another variant" may pick new colors
@@ -91,7 +92,7 @@ class Desk {
     h.variant = variant; if (fresh) this.remember(); return this.profile;
   }
   step(t, dt) { const d = this.doc, l = this.live(), rig = d.rig, scene = l.hold >= 0 ? l.hold : d.active, m = M.follow(this.music, t - (this.musicAt || 0));
-    const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
+    const fx = this.engine.step(m, dt, { auto: d.auto, song: this.song(), area: d.area, overrides: d.overrides, limits: d.limits, rest: d.rest, scene: scene >= 0 ? d.scenes[scene] : null, intensity: d.intensity / 100, strobeAllowed: d.strobeOk, blinder: l.blinder, strobe: l.strobe, blackout: d.blackout }, rig), pos = this.solver.step(fx, rig, E.profileOf, dt);
     if (l.pulse) pulseFx(fx, m.beat, rig, d); if (l.test) wheelFx(fx, pos, t, l.test, rig, this.solver, d);
     if (l.aim && rig.fixtures[l.aim[0]]) aimFx(fx, pos, l.aim, rig, this.solver, d); this.fx = fx; return E.toDmx(fx, rig, pos); }
 }

@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -97,6 +98,7 @@ class Song:
         self.sung_for: list[Line] | None = None
         self.sung: tuple[list, list] | None = None
         self.repeats: tuple[list, list] = ([], [])  # chorus and other stretches that come back in the sound
+        self.unsure: bool | None = None  # the parts may well be wrong, None: judged before this was asked
         self.judged: list = []  # method and limits behind parts
         self.ones: list[float] = []  # some moments that are the first beat of a bar
         self.one_by_hand = False
@@ -134,7 +136,18 @@ class Song:
             return
         self.repeats = find_chorus(self.tones, self.gaps(), CELL) if not self.singing()[0] and self.tones.any(1).sum() > 0.8 * (self.count > 0).sum() else ([], [])
         self.parts = find_parts(self.signal(), self.gaps(), limits, self.duration, True, self.wrong)
+        self.unsure = self.doubtful(limits)
         self.judged = [METHOD, round(limits[0], 2), round(limits[1], 2)]
+
+    def doubtful(self, limits: tuple[float, float]) -> bool:
+        """One part fills nearly everything, or slightly other limits would give quite other parts."""
+        ends = [x[0] for x in self.parts[1:]] + [self.duration]
+        if max(b - a[0] for a, b in zip(self.parts, ends, strict=True)) > 0.7 * self.duration:
+            return True
+        alike = {"build": "verse", "bridge": "verse", "outro": "calm"}
+        kinds = lambda parts: np.array([alike.get(k, k) for k in (kind_at(parts, (i + 0.5) * CELL) for i in range(len(self.cells)))])  # noqa: E731
+        now, args = kinds(self.parts), (self.signal(), self.gaps())
+        return any((kinds(find_parts(*args, (limits[0] + a, limits[1] + b), self.duration, True, self.wrong)) == now).mean() < 0.7 for a, b in ((-1, 0), (1, 0), (0, -1), (0, 1)))
 
     def outdated(self, limits: tuple[float, float]) -> bool:
         return self.judged != [METHOD, round(limits[0], 2), round(limits[1], 2)]
@@ -159,7 +172,7 @@ class Song:
     # --- file ---
     def dump(self) -> dict:
         x = np.where(np.isnan(self.cells), 0, np.clip(np.nan_to_num(self.cells) + 100, 1, 120) * 2).round().astype(np.uint8)
-        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "mood": self.mood,
+        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "unsure": self.unsure, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "mood": self.mood,
                 "tones": base64.b64encode(np.round(self.tones * 255).astype(np.uint8).tobytes()).decode() if self.tones.any() else "",
                 "cells": base64.b64encode(x.tobytes()).decode(), "count": base64.b64encode(self.count.tobytes()).decode()}  # fmt: skip
 
@@ -176,6 +189,7 @@ class Song:
         s.wrong = clean_wrong(d.get("wrong") or [], s.duration)
         s.parts = clean_parts([list(p) for p in d["parts"]], s.duration) if d["parts"] else []
         s.judged = d.get("judged") or []
+        s.unsure = d.get("unsure")
         s.repeats = tuple([(float(a), float(b)) for a, b in x] for x in d.get("repeats") or ([], []))
         if isinstance(d.get("lines"), list):
             s.lines = [(float(t), int(n)) for t, n in d["lines"]]
@@ -371,6 +385,7 @@ class Library:
             self.lessons = {str(k): [None if x is None else float(x) for x in (v[0], v[1])] for k, v in d.items()}
         except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
             pass
+        self.rows: dict[str, tuple[int, dict]] = {}  # what overview() read before
         self.recount()
 
     def recount(self) -> None:
@@ -395,6 +410,32 @@ class Library:
         except (OSError, ValueError, KeyError, TypeError):
             log.warning("Notes about %s are damaged, starting over", title)
         return Song(title, artist, duration)
+
+    def open(self, stem: str) -> Song | None:
+        try:
+            return Song.load(json.loads((self.folder / f"{stem}.song").read_text())) if re.fullmatch("[0-9a-f]{20}", stem) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def overview(self) -> list[dict]:
+        """All songs, the last one played first. Files that did not change are not read again."""
+        rows = {}
+        for f in self.folder.glob("*.song"):
+            try:
+                at = f.stat().st_mtime_ns
+                row = self.rows.get(f.stem)
+                if not row or row[0] != at:
+                    d = json.loads(f.read_text())
+                    unsure = d.get("unsure")
+                    if unsure is None and d["parts"]:
+                        s = Song.load(d)
+                        unsure = s.doubtful(self.limits)
+                    row = at, {"id": f.stem, "title": d["title"], "artist": d["artist"], "plays": d["plays"], "known": bool(d["parts"]), "mine": bool(d["mine"]), "unsure": bool(unsure and not d["mine"])}
+                rows[f.stem] = row
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # just deleted, or damaged
+        self.rows = rows
+        return [r for _, r in sorted(rows.values(), key=lambda x: -x[0])]
 
     def put(self, s: Song) -> None:
         path = self.file(s.title, s.artist, s.duration)
@@ -710,6 +751,20 @@ class Listener:
         if after is not None and (out["end"] is None or out["end"] > zero + after - 2):
             out |= {"next": "drop", "end": zero + after}
         return out
+
+    def viewer(self, stem: str) -> Listener | None:
+        """For looking at and correcting any song. The one that plays, or was just left, is not opened twice."""
+        if self.job:
+            self.job.result()
+        near = [s for s in (self.song, self.before[4] if self.before else None) if s and self.library.file(s.title, s.artist, s.duration).stem == stem]
+        if near and near[0] is self.song:
+            return self
+        s = near[0] if near else self.library.open(stem)
+        if not s:
+            return None
+        v = Listener(self.library)
+        v.song, v.known = s, s.parts
+        return v
 
     def forget(self) -> None:
         """Starts over with this song, as if it played for the first time."""

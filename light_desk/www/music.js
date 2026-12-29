@@ -113,7 +113,7 @@ class Player {
   /* Follows Music Assistant through the bridge of the Home Assistant add-on. */
   connect(onChange) {
     const open = () => { const ws = new WebSocket(new URL('ws', location.href).href.replace(/^http/, 'ws').split('#')[0]);
-      this.ws = ws; ws.onmessage = e => { const m = JSON.parse(e.data); if (m.connected === undefined) { this.onDesk?.(m); return; } const old = this.remote; m.at = performance.now() / 1000; this.remote = m; if (!old || ['connected', 'playing', 'title', 'artist', 'locked', 'beatSource', 'one'].some(k => old[k] !== m[k]) || !old.character !== !m.character) onChange(); };
+      this.ws = ws; ws.onmessage = e => { const m = JSON.parse(e.data); if (m.connected === undefined) { this.onDesk?.(m); return; } const old = this.remote; m.at = performance.now() / 1000; this.remote = m; if (!old || ['connected', 'playing', 'title', 'artist', 'locked', 'beatSource', 'one', 'library'].some(k => old[k] !== m[k]) || !old.character !== !m.character) onChange(); };
       ws.onclose = () => { this.remote = null; this.ws = null; this.onDesk?.({ closed: true }); onChange(); setTimeout(open, 2000); }; };
     open();
   }
