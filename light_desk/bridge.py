@@ -508,7 +508,7 @@ class Bridge:
                     if gone := self.forget(m["forget"]):
                         self.to_engine(json.dumps({"forget": gone}))
                 elif isinstance(m, dict) and m.get("library") is True:
-                    await self.list_songs(page)
+                    page.listing = asyncio.create_task(self.list_songs(page))  # takes a while with many songs, other messages go on
                 elif isinstance(m, dict) and "show" in m:
                     self.show(page, m["show"])
                 elif isinstance(m, dict) and isinstance(m.get("parts"), dict):
