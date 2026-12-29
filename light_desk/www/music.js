@@ -148,7 +148,7 @@ const Parts = {
   move: (l, i, by, end) => i < 1 ? l : Parts.tidy(l.map((p, j) => j === i ? [C(p[0] + by, l[i - 1][0] + 1, (l[i + 1]?.[0] ?? end) - 1), p[1]] : p), end),
   split(l, t, kind, end) { const n = Parts.tidy([...l.filter(p => Math.abs(p[0] - t) >= .25), [t, kind]], end); return Parts.joined(n, Parts.at(n, t)); }, // another kind from t until the part there ends
   cut: (l, t, end) => l.some(p => Math.abs(p[0] - t) < 1) || t > end - 1 ? l : Parts.tidy([...l, [t, l[Parts.at(l, t)][1]]], end), // two parts of the same kind
-  drop: (l, i, end) => l.length < 2 ? l : Parts.tidy(Parts.joined(l.filter((_, j) => j !== i), i), end),
+  drop: (l, i, end) => l.length < 2 ? l : Parts.tidy(l.filter((p, j) => j !== i && !(j === i + 1 && i > 0 && p[1] === l[i - 1][1])), end),
 };
 const api = { Parts, follow, LIBRARY, lookUp, Player, analyze, DEMO, DEMOS };
 if (typeof module !== 'undefined') module.exports = api; else root.Music = api;

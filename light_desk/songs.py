@@ -36,7 +36,7 @@ Wrong = tuple[float, float, str]  # from, to, what it is not
 
 def clean_parts(parts, end: float, by_hand: bool = False) -> list[Part]:
     """Sorted, inside the song, starts at 0. Neighbours of the same kind become one. Not by hand: there a part may be split first and changed later, and an empty kind leaves the stretch to the automatic. Raises ValueError for anything else than parts."""
-    if not isinstance(parts, list) or not 0 < len(parts) <= 200:
+    if not isinstance(parts, list) or not parts:
         raise ValueError("no parts")
     out: list[Part] = []
     for at, kind in sorted((float(p[0]), p[1]) for p in parts):
@@ -394,7 +394,7 @@ class Library:
     @property
     def limits(self) -> tuple[float, float]:
         """Every corrected song counts once, the built-in values count like three."""
-        calm, peak = ([usual] * 3 + [v[i] for v in self.lessons.values() if v[i] is not None] for i, usual in enumerate((CALM, PEAK)))
+        calm, peak = ([usual] * 3 + [v[i] for v in list(self.lessons.values()) if v[i] is not None] for i, usual in enumerate((CALM, PEAK)))
         return sum(calm) / len(calm), sum(peak) / len(peak)
 
     def file(self, title: str, artist: str, duration: float) -> Path:
@@ -432,7 +432,7 @@ class Library:
                         unsure = s.doubtful(self.limits)
                     row = at, {"id": f.stem, "title": d["title"], "artist": d["artist"], "plays": d["plays"], "known": bool(d["parts"]), "mine": bool(d["mine"]), "unsure": bool(unsure and not d["mine"])}
                 rows[f.stem] = row
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue  # just deleted, or damaged
         self.rows = rows
         return [r for _, r in sorted(rows.values(), key=lambda x: -x[0])]
@@ -714,6 +714,8 @@ class Listener:
         s = self.song
         if not s:
             return
+        if isinstance(parts, list) and len(parts) > 200:
+            raise ValueError("too many parts")
         no = clean_wrong(list(wrong), s.duration)
         if parts is None:
             s.mine, s.upto = [], 0.0
@@ -762,6 +764,8 @@ class Listener:
         s = near[0] if near else self.library.open(stem)
         if not s:
             return None
+        if s.heard >= 0.8 and s.outdated(self.library.limits):
+            s.judge(self.library.limits)  # as the next play would
         v = Listener(self.library)
         v.song, v.known = s, s.parts
         return v

@@ -367,13 +367,13 @@ class Bridge:
     def picture(self) -> str:
         return json.dumps({"map": self.ear.picture()})
 
-    def show(self, page: Page, stem) -> None:
+    def show(self, page: Page, stem, n=None) -> None:
         """A song from the library, whether it plays or not."""
         v = self.ear.viewer(str(stem))
-        page.send(json.dumps({"shown": v.picture() | {"id": stem} if v else None}))
+        page.send(json.dumps({"shown": v.picture() | {"id": stem} if v else None, "n": n}))
 
     async def list_songs(self, page: Page) -> None:
-        page.send(json.dumps({"library": await asyncio.get_running_loop().run_in_executor(self.slow, self.ear.library.overview)}))
+        page.send(json.dumps({"library": await asyncio.get_running_loop().run_in_executor(None, self.ear.library.overview)}))
 
     def forget(self, m: dict) -> bool | str:
         """True: the song that plays. A name: another one from the library."""
@@ -388,6 +388,8 @@ class Bridge:
                     self.ear.before = ()
                 log.info("Forgot %s - %s", s.artist, s.title)
                 self.ease()
+                if any((r["title"], r["artist"]) == (s.title, s.artist) and r["id"] != m["id"] for _, r in list(self.ear.library.rows.values())):
+                    return False  # another recording still needs the colors
                 return f"{s.artist} - {s.title}" if s.artist else s.title
         s = self.ear.song
         if not s or (m.get("title"), m.get("artist")) != (s.title, s.artist):
@@ -410,7 +412,9 @@ class Bridge:
                 log.warning("Ignored unusable song parts")
         self.told = -1  # every page shows what really counts now
         if m.get("id"):
-            self.show(page, m["id"])
+            self.show(page, m["id"], m.get("n"))
+        else:
+            page.send(json.dumps({"map": self.ear.picture(), "n": m.get("n")}))
 
     def update_engine(self) -> None:
         """Without music and open pages the light engine goes to sleep after a while and wakes up by itself."""

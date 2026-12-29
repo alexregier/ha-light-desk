@@ -43,7 +43,7 @@ const tabs = (el, list, current, f) => { const m = a => { for (const b of $(el).
 // Screens
 const SCREENS = [['live', 'Live'], ['effects', 'Effects'], ['song', 'Song'], ['scenes', 'Presets'], ['fixtures', 'Setup']]; let screen = '';
 $('nav').innerHTML = SCREENS.map(([k, n]) => `<a href="#${k}" data-s="${k}">${icon(k)}${n}</a>`).join('');
-const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); setPulse(false); setWheelTest(null); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s !== 'song') { showLibrary(false); closeView(); partPick = -1; } if (s === 'fixtures') renderBackup(); fitStage(); };
+const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); setPulse(false); setWheelTest(null); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s !== 'song') { showLibrary(false); closeView(); wanted = ''; partPick = -1; renderParts(); } if (s === 'fixtures') renderBackup(); fitStage(); };
 addEventListener('hashchange', showScreen);
 // Small stage where the settings matter more than the picture. The button overrules that until the page is closed.
 const sizes = {}; let setupTab = 'patch', songTab = 'look'; const sizeKey = () => screen === 'fixtures' && setupTab !== 'aim' && !pulse && !wheelTest ? 'setup' : 'show', isCompact = () => sizes[sizeKey()] ?? sizeKey() === 'setup';
@@ -243,7 +243,8 @@ const renderParts = () => { const m = mapNow(), box = $('partsBox'); if (partSon
   $('partKind').innerHTML = Object.entries(PARTS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === kind}"><b style="background:${t[1]}"></b>${t[0]}</button>`).join('');
   for (const b of $('partMove').querySelectorAll('button')) b.disabled = i < 1; $('partHere').disabled = i < 1 || m.pos === null; $('partDrop').disabled = m.parts.length < 2;
   $('partSplit').querySelectorAll('button').forEach(b => b.disabled = m.pos === null); $('partUndo').disabled = !partUndo.length; $('partAuto').disabled = !m.mine && !m.wrong?.length; $('partWrong').hidden = $('partWrongNote').hidden = !addon(); };
-const applyParts = (m, parts, upto = m.known, wrong = m.wrong) => { if (addon()) { send({ parts: { id: view?.id, title: m.title, artist: m.artist, parts, upto, wrong } }); if (!parts?.some(p => !p[1])) { const now = { ...(view ? view.map : songMap), parts: parts || m.parts, mine: !!parts, wrong }; if (view) view.map = now; else songMap = now; } }
+let editSent = 0, editDone = 0; // answers to older edits are ignored, so quick taps add up
+const applyParts = (m, parts, upto = m.known, wrong = m.wrong) => { if (addon()) { send({ parts: { n: ++editSent, id: view?.id, title: m.title, artist: m.artist, parts, upto, wrong } }); if (!parts?.some(p => !p[1])) { const now = { ...(view ? view.map : songMap), parts: parts || m.parts, mine: !!parts, wrong }; if (view) view.map = now; else songMap = now; } }
   else { const p = pl.plan, last = p.parts.at(-1).e, beat = s => Math.max(0, (s - p.start) * p.bpm / 60); pl.plan = parts ? { ...p, found: p.found || p.parts, parts: parts.map(([a, section], i) => ({ a: i ? beat(a) : p.parts[0].a, e: parts[i + 1] ? beat(parts[i + 1][0]) : last, section })) } : { ...p, parts: p.found || p.parts, found: null }; }
   renderTimeline(); };
 const keepParts = m => { partUndo.push([m.mine ? m.parts : null, m.known, m.wrong]); if (partUndo.length > 30) partUndo.shift(); };
@@ -284,7 +285,7 @@ const renderLibrary = () => { const q = $('libFind').value.trim().toLowerCase(),
 const closeView = () => { if (!view) return; view = null; partPick = -1; partUndo = []; $('viewBox').hidden = true; refreshSong(); renderTimeline(); };
 const openView = map => { const name = (map.artist ? map.artist + ' - ' : '') + map.title, same = view?.id === map.id; view = { id: map.id, name, map, heard: same ? view.heard : {} }; if (!same) { partSong = ''; send({ recall: name }); showLibrary(false); $('main').scrollTop = 0; } $('viewBox').hidden = false; refreshSong(); renderTimeline(); };
 let wanted = ''; $('libOpen').onclick = () => showLibrary(true); $('libClose').onclick = () => showLibrary(false); $('viewClose').onclick = closeView; $('libFind').oninput = renderLibrary; $('libUnsure').onclick = () => { libUnsure = !libUnsure; renderLibrary(); };
-$('libList').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id) { wanted = id; send({ show: id }); } };
+$('libList').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (!id) return; if (id === view?.id) { showLibrary(false); return; } wanted = id; send({ show: id }); };
 /* The picked part as if it played, in a loop. Only on this screen. */
 let loopAt = 0, loopKey = '';
 const previewPart = dt => { if (screen !== 'song' || !view && (partPick < 0 || songTab !== 'parts')) return null; const m = mapNow(); if (!m && !view) return null;
@@ -364,10 +365,11 @@ const SHARED = {
 const NOBODY = { hold: -1, blinder: false, strobe: false }; let pulse = false, wheelTest = null, others = NOBODY, synced = null, online = false, off = false, sent = 0, lastSync = 0, lastLive = '', liveAt = 0, serverDmx = null; const unconfirmed = {};
 const readShared = k => JSON.stringify(SHARED[k][0]()), send = o => { if (pl.ws?.readyState === 1) pl.ws.send(JSON.stringify(o)); };
 pl.onDesk = m => {
-  if (m.library) { library = m.library; renderLibrary(); return; } if (m.shown !== undefined) { if (m.shown && [wanted, view?.id].includes(m.shown.id)) { wanted = ''; openView(m.shown); } return; }
+  if (m.library) { library = m.library; renderLibrary(); return; } if (m.n) editDone = m.n; if ((m.shown !== undefined || m.map !== undefined) && editDone < editSent) return;
+  if (m.shown !== undefined) { if (!m.shown) { closeView(); libSend(); } else if ([wanted, view?.id].includes(m.shown.id)) { wanted = ''; openView(m.shown); } return; }
   if (m.recall) { if (view?.name === m.recall.name) { view.heard = m.recall; refreshSong(); } return; }
   if (m.map !== undefined) { songMap = m.map; renderTimeline(); return; }
-  if (m.closed) { closeView(); online = false; serverDmx = null; others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
+  if (m.closed) { editSent = editDone = 0; closeView(); online = false; serverDmx = null; others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
   if (m.power !== undefined) { off = !m.power; $('offBox').hidden = !off; if (off) online = false; }
   if (m.live) others = m.live; if (m.dmx) serverDmx = m.dmx; if (m.song) { deskSong = m.song; refreshSong(); } if (m.ack) for (const k in unconfirmed) if (unconfirmed[k] === m.ack) delete unconfirmed[k];
   if (m.doc) { const first = !synced; synced = synced || {}; online = true; for (const k in SHARED) if (k in m.doc && !(k in unconfirmed) && JSON.stringify(m.doc[k]) !== synced[k] && (first || readShared(k) === synced[k])) { const before = k === 'scenes' ? JSON.stringify(scenes[slot]) : ''; SHARED[k][1](m.doc[k]); synced[k] = readShared(k); const show = SHARED[k][2]; if (show) k === 'scenes' && before === JSON.stringify(scenes[slot]) ? renderPads() : later(k, show); } changed = true; }

@@ -334,7 +334,7 @@ class Engine {
       this.from = this.last; this.key = key; this.fade = this.from ? 0 : 1;
       this.duration = (override ? .4 : source === 'scene' ? .5 : x.fade || 4) * 60 / m.bpm;
     }
-    const fresh = compute(look, m, ctl.intensity, rig, ctl.area), prev = this.last;
+    const rest = source === 'rest', fresh = compute(look, rest ? { ...m, level: 1 } : m, rest ? 1 : ctl.intensity, rig, ctl.area), prev = this.last;
     // Lamps that are switched off stay where they are. If the next part is close and known, they already go to its first look.
     const off = { spot: look.dimmer === 'off', beam: look.beam === 'off' }, soon = source === 'auto' && m.nextIn <= 4 && ctl.song.looks[m.next]?.[0], ahead = soon && (off.spot || off.beam) ? compute(soon, m, ctl.intensity, rig, ctl.area) : null;
     fresh.forEach((f, i) => { const to = off[groupOf(profileOf(rig, rig.fixtures[i]))] && (ahead || prev)?.[i]; if (to) { f.pan = to.pan; f.tilt = to.tilt; } });
