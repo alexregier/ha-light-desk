@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.8.0
 
 - Follows the drums that are really played: looks with "Beat pulse" now light up with kick and snare instead of on every beat. If both kinds of lamps pulse, kicks belong to the spots and snares to the washes. The name of the look then says "Kick and snare". Without drums it pulses with the beat as before.
 - The beat is right more often: fast songs were sometimes followed half a beat off. Snares now tell the beat from the middle between two.
