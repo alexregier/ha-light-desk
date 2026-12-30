@@ -406,6 +406,17 @@ class Analyzer:
                 return name
         return ""
 
+    def jump(self, start: float) -> float | None:
+        """By how many dB the music steps up at this time. Bass that comes in counts too, as after a build that is loud without it. None: not heard."""
+        if self.t0 is None:
+            return None
+        i = self.frame(start)
+        before, after = self.db[max(0, i - 3 * RATE) : max(0, i)], self.db[max(0, i) : max(0, i) + RATE]
+        if len(before) < RATE or len(after) < RATE // 2:
+            return None
+        a, b = (np.append(10 * np.log10(np.mean(10 ** (np.maximum(x, -60) / 10), 0)), 10 * np.log10(np.mean(10 ** (np.maximum(x, -60).max(1) / 10)))) for x in (before, after))
+        return round(float(max(b[3] - a[3], (b[0] - a[0]) / 2 if b[0] > a[0] else -99)), 1)
+
     def state(self, t: float, known: dict | None = None) -> dict:
         """known: the part that plays at t with its start and end, if this song was heard before."""
         beat, bpm = self.beat_at(t), self.anchor_at(t)[2]
@@ -417,7 +428,7 @@ class Analyzer:
             level = min(1.0, max(0.0, 1 + (float(self.db[k].max()) - ref) / 24))
         return {
             "beat": beat, "bpm": round(bpm, 2), "level": round(level, 3), "section": p["section"], "nth": p["nth"], "beatsIn": max(0.0, (t - p["start"]) * bpm / 60),
-            "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"], "turn": p.get("turn", 0), "accent": self.accent(t),
+            "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"], "turn": p.get("turn", 0), "accent": self.accent(t), "jump": self.jump(p["start"]) if 0 <= t - p["start"] < 6 else None,
             "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one if self.counted(t) else "",
             "ahead": round(max(0.0, self.end_time - t), 2),
         }

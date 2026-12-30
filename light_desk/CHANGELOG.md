@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- Peaks open: the light bursts from the middle outwards ("bloom"), runs through the row, or hits all at once, depending on the song. Only where the music really jumps, which is measured. The biggest peak always blooms, and the heads gather in the dark right before it. A band that comes in loudly after a quiet part gets this too.
+- Much more variety: songs of one style got nearly the same effects, for example every indie peak had the same dimmer and gobo. Now each song picks from all effects that fit it well. Songs you know will look different, their colors and parts stay.
+- New dimmer effect "Bloom": light opens from the middle once per bar.
+- Inner and outer lamps: quieter parts of a song may light only the inner half of the row, sometimes only the outer lamps. A build opens the row, a peak always starts with all lamps.
+- Patterns through the whole row: in builds and in later looks of a peak, one pattern can run through all lamps instead of through spots and washes separately.
+- New dimmer effect "Rolling wave": a wide crest of light that travels along the row.
+- Presets, Dimmer: choose which lamps are lit (all, inner, outer) and whether the pattern runs through each kind alone or through all lamps in one row.
+- "Fits" and "Doesn't fit" also learn whether you like these.
+- Song, Overview shows where they are used.
+
 ## 0.6.2
 
 - Song, Parts: tap a part and the stage shows its light in a loop, without playing the song. Only on this screen, the lamps go on with the music.

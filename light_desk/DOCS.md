@@ -48,6 +48,16 @@ A part keeps its look as long as it sounds the same. The look only changes withi
 
 The limits between calm, verse and peak for all other songs also follow your corrections.
 
+## Inner lamps, outer lamps, whole row
+
+Calm parts, verses, builds and outros may use only the inner half of the row or only the outer lamps. A build opens it before its end, and a peak always starts with all lamps. In builds and later looks of a peak, one pattern may run through all lamps as one row. Song, Overview shows where this happens. If you choose a dimmer effect by hand under Effects, all lamps are used.
+
+For your own presets, both are under Presets, Dimmer. This needs at least four lamps, in the order in which they hang.
+
+## How a peak opens
+
+When the music clearly gets louder at the start of a peak, or the bass comes in, the light opens from the middle outwards, runs through the row or hits all at once. Song, Overview says which one belongs to the song. If the music hardly changes there, the look just starts.
+
 ## Song library
 
 The list button next to the song name shows every learned song. Pick one to look at its parts, colors and character and to change them, also while something else plays. The stage then shows this song on your screen only. "Unsure" marks songs whose parts could easily be wrong: one part fills nearly everything, or slightly different limits would give other parts.

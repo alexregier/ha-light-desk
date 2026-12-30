@@ -23,4 +23,10 @@ o=run(song(60,stop=[(30,38)]));ok('a long pause is no outlier',not any(k=='stop'
 n=int(48/CELL);c=np.tile([-20.,-18,-24],(n,1))+r.normal(size=(n,3));q=r.random((8,TONES))[np.arange(n)//4%8]
 ok('chords alone are no change',find_turns(c,q)==[],find_turns(c,q));d=c.copy();d[n//2:,0]+=7;ok('a bass that comes in is one',[abs(i-n//2)<=2 for i in find_turns(d,q)]==[True],find_turns(d,q))
 e=c.copy();e[40:44]-=15;ok('a short pause is no change',find_turns(e,q)==[]);ok('short parts are left alone',find_turns(c[:20],q[:20])==[])
-print('bad',bad);sys.exit(bad>0)
+def jump(gain,bass=1,back=0):
+    y=song(30);k=int(15*R);t=np.arange(len(y))/R;y[:k]*=gain
+    if not bass:y[:k]-=(gain*.5*np.sin(2*np.pi*55*t)*np.exp(-(t%B)*18))[:k].astype(np.float32)
+    a=Analyzer();a.new_song(100.)
+    for i in range(0,len(y),4800):a.push(y[i:i+4800],100+i/R)
+    return a.jump(100+15-back)
+v=[jump(1),jump(.3),jump(1,0),jump(1,1,14.6)];ok('steady music has no jump, a step up has one, bass that comes in too',abs(v[0])<1 and v[1]>8 and v[2]>4 and v[3] is None,v);print('bad',bad);sys.exit(bad>0)
