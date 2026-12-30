@@ -1,6 +1,6 @@
 # Light desk
 
-A light desk for moving heads that follows the music from Music Assistant, as a Home Assistant app (formerly add-on). It shows the light on a virtual stage. Nothing is sent to real lights yet.
+A light desk for moving heads that follows the music from Music Assistant, as a Home Assistant app (formerly add-on). It shows the light on a virtual stage and sends it to DMX lamps over the network (Art-Net).
 
 ## Install
 
@@ -19,7 +19,8 @@ Setup and help: [light_desk/DOCS.md](light_desk/DOCS.md)
 - `light_desk/mood.py`: mood and energy from a catalog
 - `light_desk/lyrics.py`: finds the chorus with time-stamped lyrics
 - `light_desk/server.js`: computes the light, shares its code with the page in `light_desk/www`
-- `tests`: run `node tests/engine.js`, `node tests/aim.js`, `python tests/edge.py`, `python tests/power.py` and `python tests/devices.py` (needs Playwright). The Python tests need `aiosendspin[server]`
+- `light_desk/artnet.js`: sends the light to a DMX box and finds such boxes
+- `tests`: run `node tests/engine.js`, `node tests/aim.js`, `node tests/artnet.js`, `python tests/edge.py`, `python tests/power.py` and `python tests/devices.py` (needs Playwright). The Python tests need `aiosendspin[server]`
 
 ## Release
 

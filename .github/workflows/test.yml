@@ -21,7 +21,7 @@ jobs:
           grep -qx "VERSION = \"$V\".*" light_desk/bridge.py
           grep -qx "## $V" light_desk/CHANGELOG.md
       - run: pip install "aiosendspin[server]==14.0.2" "numpy>=2.1,<3" "aiohttp>=3.11,<4"
-      - run: node tests/engine.js && node tests/aim.js
+      - run: node tests/engine.js && node tests/aim.js && node tests/artnet.js
       - run: python tests/edge.py
       - run: python tests/songs.py
       - run: python tests/accents.py

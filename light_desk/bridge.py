@@ -34,7 +34,7 @@ from songs import CALM, PEAK, Library, Listener
 
 log = logging.getLogger("light_desk")
 DATA = Path(os.environ.get("LIGHT_DESK_DATA", "/data"))
-VERSION = "0.7.0"  # as in config.yaml
+VERSION = "0.8.0"  # as in config.yaml
 SLEEP_AFTER = float(os.environ.get("LIGHT_DESK_SLEEP", "600"))  # seconds without music and open pages
 WWW = Path(__file__).parent / "www"
 FORMATS = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=r, bit_depth=16) for r in (48000, 44100)]
@@ -454,13 +454,16 @@ class Bridge:
         p.stdin.write(line.encode() + b"\n")
 
     async def run_engine(self) -> None:
-        await self.wanted.wait()
+        if not (self.engine and self.engine.returncode):  # after a crash it starts in any case, so the lamps do not keep the last light
+            await self.wanted.wait()
         self.engine = p = await asyncio.create_subprocess_exec("node", str(Path(__file__).parent / "server.js"), stdin=PIPE, stdout=PIPE, limit=64_000_000)
         for name in self.pages:
             self.to_engine(json.dumps({"open": name}))
         try:
             while line := await p.stdout.readline():
                 m = json.loads(line)
+                if not self.wanted.is_set() and p.returncode is None:
+                    p.terminate()  # its end makes the lamps dark
                 if "offset" in m:
                     self.offset = m["offset"] / 1000
                 for name in m.get("to", ()):
@@ -468,7 +471,7 @@ class Bridge:
                         self.pages[name].send(json.dumps(m["msg"]))
         finally:
             await self.stop_engine()
-        if self.wanted.is_set():
+        if self.wanted.is_set() or p.returncode:
             raise RuntimeError(f"Light engine ended with code {p.returncode}")
 
     async def stop_engine(self) -> None:

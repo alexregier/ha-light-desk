@@ -6,7 +6,7 @@ const clone = x => JSON.parse(JSON.stringify(x)), pl = new Music.Player(), en = 
 const { sanitizeScene, FIELDS, noOverrides, defaults } = DeskState;
 // Settings: in this browser, or in the add-on for all devices. Then only the view stays here.
 let mem = {}; try { mem = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
-let { scenes, rig, songs, taste, overrides, area, limits, rest, intensity, offset, ownColors, strobeOk, latch, auto } = defaults(window.BRIDGE ? {} : mem);
+let { scenes, rig, songs, taste, overrides, area, limits, rest, output, intensity, offset, ownColors, strobeOk, latch, auto } = defaults(window.BRIDGE ? {} : mem);
 let active = -1, held = -1, preview = false, slot = 0, undo = [], flash = { blinder: 0, strobe: 0, blackout: 0 }; // active = latched preset, held = preset while a pad is pressed
 const bu = new Stage($('cv'), rig, Array.isArray(mem.view) && mem.view.length === 2 && mem.view.every(Number.isFinite) ? mem.view : null);
 let changed = true, saveTimer; const save = () => { changed = true; clearTimeout(saveTimer); saveTimer = setTimeout(store, 200); };
@@ -17,7 +17,7 @@ addEventListener('pointerdown', () => pointer = true, true); for (const t of ['p
 const keepFocus = (box, f) => { const q = 'button,input,select', i = [...box.querySelectorAll(q)].indexOf(document.activeElement); f(); if (i >= 0) box.querySelectorAll(q)[i]?.focus({ preventScroll: true }); };
 const press = (b, v) => b.setAttribute('aria-pressed', !!v);
 document.querySelectorAll('[data-ic]').forEach(e => e.outerHTML = icon(e.dataset.ic));
-const UNITS = { of: ' ms', lim0: '°', lim1: '°', lim2: '°', lim3: '°' }, fader = (id, v) => { const e = $(id); if (v !== undefined) e.value = v; e.style.setProperty('--v', (e.value - e.min) / (e.max - e.min) * 100 + '%'); e.parentElement.querySelector('output').textContent = Math.round(e.value) + (UNITS[id] || '%'); };
+const UNITS = { of: ' ms', lim0: '°', lim1: '°', lim2: '°', lim3: '°' }, fader = (id, v) => { const e = $(id); if (v !== undefined) e.value = v; e.style.setProperty('--v', (e.value - e.min) / (e.max - e.min) * 100 + '%'); e.parentElement.querySelector('output').textContent = Math.round(e.value) + (e.dataset.j ? '' : UNITS[id] || '%'); };
 document.addEventListener('input', e => { if (e.target.type === 'range' && e.target.id) fader(e.target.id); }, true);
 let group = 'both';
 
@@ -43,7 +43,7 @@ const tabs = (el, list, current, f) => { const m = a => { for (const b of $(el).
 // Screens
 const SCREENS = [['live', 'Live'], ['effects', 'Effects'], ['song', 'Song'], ['scenes', 'Presets'], ['fixtures', 'Setup']]; let screen = '';
 $('nav').innerHTML = SCREENS.map(([k, n]) => `<a href="#${k}" data-s="${k}">${icon(k)}${n}</a>`).join('');
-const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); setPulse(false); setWheelTest(null); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s !== 'song') { showLibrary(false); closeView(); wanted = ''; partPick = -1; renderParts(); } if (s === 'fixtures') renderBackup(); fitStage(); };
+const showScreen = () => { const h = location.hash.slice(1), s = SCREENS.some(x => x[0] === h) ? h : screen || 'live'; if (s === screen) return; screen = s; $('main').dataset.s = s; document.querySelectorAll('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== s); for (const a of $('nav').children) a.dataset.s === s ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); $('main').scrollTop = 0; if (s !== 'scenes') setPreview(false); setPulse(false); setWheelTest(null); setRaw(); if (s !== 'live' && caught) { catching(null); saveNote(''); } if (s !== 'song') { showLibrary(false); closeView(); wanted = ''; partPick = -1; renderParts(); } if (s === 'fixtures') renderBackup(); fitStage(); };
 addEventListener('hashchange', showScreen);
 // Small stage where the settings matter more than the picture. The button overrules that until the page is closed.
 const sizes = {}; let setupTab = 'patch', songTab = 'look'; const sizeKey = () => screen === 'fixtures' && setupTab !== 'aim' && !pulse && !wheelTest ? 'setup' : 'show', isCompact = () => sizes[sizeKey()] ?? sizeKey() === 'setup';
@@ -178,6 +178,23 @@ addEventListener('blur', () => { for (const f in fb) fb[f](0); setHeld(-1); });
 
 // DMX monitor
 let cells = []; const renderDmx = () => { $('dmx').innerHTML = rig.fixtures.map((l, i) => { const p = LightEngine.profileOf(rig, l); return `<div class="fixture">Fixture ${i + 1}, ${esc(p.name)}, address ${l.address}</div>` + p.channels.map((k, j) => `<div title="${CHANNELS[k.kind]}">${icon(k.kind)}<span data-c="${l.address - 1 + j}">0</span></div>`).join(''); }).join(''); cells = [...$('dmx').querySelectorAll('[data-c]')]; };
+
+// DMX box in the network. The add-on sends, this only shows and sets where to
+let netInfo = null, netShown = '', netWrong = false; const setOutput = o => { output = { ...output, ...o }; netWrong = false; save(); showOutput(); };
+const showOutput = () => { const { on, host, universe } = output, boxes = netInfo?.boxes || [], here = boxes.filter(b => b.host === host), right = here.find(b => b.universe === universe), others = boxes.filter(b => b.host !== host || b.universe !== universe);
+  press($('netOn'), on); $('netState').textContent = netWrong ? 'This is not an address in a home network, such as 192.168.1.50.' : !host ? (on ? 'Nothing is sent yet, there is no address. ' : '') + (netInfo?.deaf ? 'Another program uses the Art-Net port, so boxes cannot be found. Enter the address, or close that program and restart the add-on.' : boxes.length ? 'Found in your network:' : 'Looking for boxes in your network …')
+    : netInfo?.problem && on ? netInfo.problem : (on ? 'Sending' : 'Off. Would send') + ` to ${host}. ` + (right ? `${right.name} is there.` : here.length ? `But ${here[0].name} listens to universe ${here[0].universe}.` : netInfo?.deaf ? 'Whether it is there is unknown, another program uses the Art-Net port.' : netInfo?.early ? 'Looking for the box …' : netInfo ? 'No box answers there. Check its power and Wi-Fi.' : '');
+  const list = others.map(b => `<button data-h="${esc(b.host)}" data-u="${b.universe}">${icon('plus')}${esc(b.name)}, ${esc(b.host)}, universe ${b.universe}</button>`).join(''); if (list !== netShown) $('netFound').innerHTML = netShown = list;
+  if (!netWrong) later('output', () => { $('netHost').value = host; $('netUni').value = universe; }); };
+$('netOn').onclick = () => setOutput({ on: !output.on }); $('netFound').onclick = e => { const b = e.target.closest('button'); if (b) setOutput({ host: b.dataset.h, universe: +b.dataset.u }); }; $('netUni').onchange = e => setOutput(FIELDS.output({ ...output, universe: Math.round(+e.target.value) }));
+$('netHost').onchange = e => { const v = e.target.value.trim(), o = FIELDS.output({ ...output, host: v }); if (v && !o.host) { netWrong = true; showOutput(); } else setOutput(o); };
+
+// One fixture with raw channel values, everything else dark: raw = [fixture, values ...], see Desk.setLive
+let raw = null; const setRaw = i => { const old = raw?.[0]; raw = null; const l = rig.fixtures[i], p = l && LightEngine.profileOf(rig, l);
+  if (p && i !== old) { const fx = en.last?.length === rig.fixtures.length ? clone(en.last) : null, pos = clone(solver.pos); if (fx) { DeskState.aimFx(fx, pos, [i, 0, 0], rig, solver, { blackout: false, limits }); raw = [i, ...LightEngine.toDmx(fx, rig, pos).slice(l.address - 1, l.address - 1 + p.channels.length)]; } }
+  $('rawPick').innerHTML = rig.fixtures.map((x, j) => `<button data-i="${j}" aria-pressed="${raw?.[0] === j}" aria-label="Fixture ${j + 1}">${icon(LightEngine.profileOf(rig, x).role === 'spot' ? 'spot' : 'beam')}<span>${j + 1}</span></button>`).join('');
+  $('rawFaders').innerHTML = raw ? p.channels.slice(0, raw.length - 1).map((k, j) => `<label class="fader"><input type="range" id="raw${j}" data-j="${j}" min="0" max="255"><span>${icon(k.kind)}${j + 1} ${CHANNELS[k.kind]}<output></output></span></label>`).join('') : ''; if (raw) raw.slice(1).forEach((v, j) => fader('raw' + j, v)); };
+$('rawPick').onclick = e => { const b = e.target.closest('button'); if (b) setRaw(+b.dataset.i); }; $('rawFaders').oninput = e => { if (raw) raw[+e.target.dataset.j + 1] = +e.target.value; };
 
 // Movement area
 const gr = () => group === 'both' ? ['spot', 'beam'] : [group], xy = $('xy');
@@ -314,7 +331,7 @@ ${h('gobo') ? `<b>Gobo wheel: closest pattern and DMX value</b>${p.gobos.map((g,
   gobos($('profile'));
 };
 const rigChanged = () => { bu.rig = rig; bu.resize(); en.reset(); solver.reset(); setTimeout(() => later('rig', () => keepFocus($('main'), renderRig))); // after the click or Tab that ended the input
-  renderDmx(); wheelInfo(); $('dots').innerHTML = rig.fixtures.map(l => `<i class="${LightEngine.profileOf(rig, l).role === 'spot' ? 's' : ''}"></i>`).join(''); save(); };
+  renderDmx(); setRaw(); wheelInfo(); $('dots').innerHTML = rig.fixtures.map(l => `<i class="${LightEngine.profileOf(rig, l).role === 'spot' ? 's' : ''}"></i>`).join(''); save(); };
 const editRig = f => { rigUndo.push(clone(rig)); if (rigUndo.length > 40) rigUndo.shift(); f(); rig = LightEngine.sanitizeRig(rig); rigChanged(); };
 $('fixtures').addEventListener('change', e => { const i = e.target.closest('[data-l]')?.dataset.l, k = e.target.dataset.k; if (k) editRig(() => rig.fixtures[i][k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value); });
 $('fixtures').addEventListener('click', e => { const a = e.target.closest('button')?.dataset.a, i = +e.target.closest('[data-l]')?.dataset.l, l = rig.fixtures; if (!a) return; if (a === 'open') { openFixture = openFixture === i ? -1 : i; renderRig(); return; } if (a === 'show') { bu.highlight = i; clearTimeout(highlightTimer); highlightTimer = setTimeout(() => bu.highlight = -1, 2500); return; } editRig(() => { if (a === 'trash') { l.splice(i, 1); openFixture = -1; } else { const j = openFixture = a === 'left' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; } }); });
@@ -358,7 +375,7 @@ $('aimCopies').onclick = e => { const g = e.target.closest('button')?.dataset.to
 // Every shared setting: read, store, show
 const SHARED = {
   scenes: [() => scenes, v => scenes = v, renderScene], rig: [() => rig, v => { rig = v; rigUndo = []; draft = null; rigChanged(); }, () => { if (aiming) pickFixture(Math.min(aimed, rig.fixtures.length - 1)); }], songs: [() => songs, v => songs = v, refreshSong], taste: [() => taste, v => taste = v, refreshSong],
-  overrides: [() => FIELDS.overrides(overrides), v => overrides = v, () => { renderEffects(); renderOverrides(); }], area: [() => area, v => area = v, renderArea], limits: [() => limits, v => limits = v, showLimits], rest: [() => rest, v => rest = v, () => showRest()],
+  overrides: [() => FIELDS.overrides(overrides), v => overrides = v, () => { renderEffects(); renderOverrides(); }], area: [() => area, v => area = v, renderArea], limits: [() => limits, v => limits = v, showLimits], rest: [() => rest, v => rest = v, () => showRest()], output: [() => output, v => output = v, () => showOutput()],
   intensity: [() => intensity, v => intensity = v, () => fader('st', intensity)], offset: [() => offset, v => offset = v, () => fader('of', offset)], ownColors: [() => ownColors, v => ownColors = v, renderEffects], strobeOk: [() => strobeOk, setStrobe],
   latch: [() => latch, v => { if (v !== latch) setLatch(v); }], auto: [() => auto, setAuto], blackout: [() => !!flash.blackout, setBlackout], active: [() => active, v => { if (v !== active) setActive(v); }],
 }, SAVED = ['scenes', 'rig', 'songs', 'taste']; // big ones, only compared after a change
@@ -371,13 +388,13 @@ pl.onDesk = m => {
   if (m.shown !== undefined) { if (!m.shown) { closeView(); libSend(); } else if ([wanted, view?.id].includes(m.shown.id)) { wanted = ''; openView(m.shown); } return; }
   if (m.recall) { if (view?.name === m.recall.name) { view.heard = m.recall; refreshSong(); } return; }
   if (m.map !== undefined) { songMap = m.map; renderTimeline(); return; }
-  if (m.closed) { editSent = editDone = 0; closeView(); online = false; serverDmx = null; others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
+  if (m.closed) { editSent = editDone = 0; closeView(); online = false; serverDmx = netInfo = null; showOutput(); others = NOBODY; for (const k in unconfirmed) { synced[k] = ''; delete unconfirmed[k]; } }
   if (m.power !== undefined) { off = !m.power; $('offBox').hidden = !off; if (off) online = false; }
-  if (m.live) others = m.live; if (m.dmx) serverDmx = m.dmx; if (m.song) { deskSong = m.song; refreshSong(); } if (m.ack) for (const k in unconfirmed) if (unconfirmed[k] === m.ack) delete unconfirmed[k];
+  if (m.live) others = m.live; if (m.dmx) serverDmx = m.dmx; if (m.net) { netInfo = m.net; showOutput(); } if (m.song) { deskSong = m.song; refreshSong(); } if (m.ack) for (const k in unconfirmed) if (unconfirmed[k] === m.ack) delete unconfirmed[k];
   if (m.doc) { const first = !synced; synced = synced || {}; online = true; for (const k in SHARED) if (k in m.doc && !(k in unconfirmed) && JSON.stringify(m.doc[k]) !== synced[k] && (first || readShared(k) === synced[k])) { const before = k === 'scenes' ? JSON.stringify(scenes[slot]) : ''; SHARED[k][1](m.doc[k]); synced[k] = readShared(k); const show = SHARED[k][2]; if (show) k === 'scenes' && before === JSON.stringify(scenes[slot]) ? renderPads() : later(k, show); } changed = true; }
 };
 function syncDesk(now, onAim) { if (!online) return;
-  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, pulse, test: wheelTest, aim: onAim ? aimLive() : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
+  const l = JSON.stringify({ hold: held, blinder: !!flash.blinder, strobe: !!flash.strobe, pulse, test: wheelTest, raw, aim: onAim ? aimLive() : null, dmx: screen === 'fixtures' && setupTab === 'dmx' });
   if (l !== lastLive ? now - liveAt > 40 : now - liveAt > 2000) { lastLive = l; liveAt = now; send({ live: JSON.parse(l) }); }
   if (now - lastSync < 80) return; lastSync = now; let set = null; for (const k in SHARED) { if (!changed && SAVED.includes(k)) continue; const v = readShared(k); if (v !== synced[k]) { synced[k] = v; (set = set || {})[k] = JSON.parse(v); } } changed = false; if (set) { sent++; for (const k in set) unconfirmed[k] = sent; send({ set, n: sent }); } }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { store(); lastLive = ''; send({ live: {} }); } });
@@ -387,7 +404,7 @@ let sureTimer; $('power').onclick = () => { const b = $('power'); if (b.dataset.
 let lastTime = performance.now(), frameCount = 0;
 const frame = () => { const now = performance.now(), dt = Math.min(.1, (now - lastTime) / 1000); lastTime = now; if (off) return; runWaiting();
   const part = previewPart(dt), m = part || pl.state(offset / 1000), fx = en.step(m, dt, { auto: auto || !!part, song, area, overrides, limits, rest, scene: part ? null : preview ? scenes[slot] : held >= 0 ? scenes[held] : others.hold >= 0 ? scenes[others.hold] : active >= 0 ? scenes[active] : null, intensity: intensity / 100, strobeAllowed: strobeOk, blinder: flash.blinder || others.blinder, strobe: flash.strobe || others.strobe, blackout: flash.blackout }, rig);
-  const pos = solver.step(fx, rig, LightEngine.profileOf, dt), onAim = aiming && screen === 'fixtures'; if (onAim) aimStep(fx, pos, dt); if (pulse || others.pulse) DeskState.pulseFx(fx, m.beat, rig, { blackout: flash.blackout, limits }); { const w = wheelTest || others.test; if (w) DeskState.wheelFx(fx, pos, now / 1000, w, rig, solver, { blackout: flash.blackout, limits }); } syncDesk(now, onAim);
+  const pos = solver.step(fx, rig, LightEngine.profileOf, dt), onAim = aiming && screen === 'fixtures'; if (onAim) aimStep(fx, pos, dt); const tested = raw || others.raw; if (tested && fx[tested[0]]) DeskState.aimFx(fx, pos, [tested[0], 0, 0], rig, solver, { blackout: flash.blackout, limits }); if (pulse || others.pulse) DeskState.pulseFx(fx, m.beat, rig, { blackout: flash.blackout, limits }); { const w = wheelTest || others.test; if (w) DeskState.wheelFx(fx, pos, now / 1000, w, rig, solver, { blackout: flash.blackout, limits }); } syncDesk(now, onAim);
   { const o = onAim && bu.lamps[aimed]; bu.outline = o ? aimEdge().map(d => Stage.meet(o, d).p) : null; }
   bu.draw(fx, solver.rays(rig), flash.blackout || onAim ? 0 : en.info.blinder * Math.max(limits.spot, limits.beam), now / 1000); animateIcons(m.beat);
   if (screen === 'effects' && effectTab === 'area') { const pk = $('dots').children; fx.forEach((f, i) => { if (pk[i]) { pk[i].style.left = (f.pan + 1) * 50 + '%'; pk[i].style.top = (f.tilt + 1) * 50 + '%'; pk[i].style.opacity = .3 + .7 * f.dim; } }); }
@@ -398,7 +415,7 @@ const frame = () => { const now = performance.now(), dt = Math.min(.1, (now - la
     if (screen === 'song' && !$('planNow').closest('[data-o-tab]').hidden) renderPlanNow(m);
     if (M) { const p = (M.pos ?? 0) / M.duration * 100, on = screen === 'song' && !$('partsBox').closest('[data-o-tab]').hidden; L.setAttribute('aria-valuenow', Math.round(p)); for (const z of [L, $('partMap')]) { const c = z.querySelector('i'); if (c) { c.style.left = p + '%'; c.hidden = M.pos === null; } }
       if (on) { $('partPos').textContent = view ? clock(M.duration) : M.pos === null ? 'Paused' : `${clock(M.pos)} of ${clock(M.duration)}`; const j = Music.Parts.at(M.parts, M.pos ?? 0); if (partPick < 0 && j !== partShown) { partShown = j; renderParts(); } } }
-    if (screen === 'fixtures' && !$('dmx').closest('.fe').hidden) { const d = serverDmx || LightEngine.toDmx(fx, rig, pos); cells.forEach(c => c.textContent = d[c.dataset.c]); } }
+    if (screen === 'fixtures' && setupTab === 'dmx') { const d = serverDmx || LightEngine.toDmx(fx, rig, pos); cells.forEach(c => c.textContent = d[c.dataset.c]); } }
 };
 const loop = () => { requestAnimationFrame(loop); frame(); }; // an error in one frame must not stop the page
 tabs('etabs', [['color', 'Color', 'color'], ['movement', 'Move', 'movement'], ['dimmer', 'Dimmer', 'dimmer'], ['gobo', 'Gobo', 'gobo'], ['tempo', 'Speed', 'tempo'], ['area', 'Area', 'area']], effectTab, v => { effectTab = v; renderEffects(); });
@@ -406,8 +423,8 @@ tabs('fgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash
 tabs('stabs', [['color', 'Color', 'color'], ['movement', 'Move', 'movement'], ['dimmer', 'Dimmer', 'dimmer'], ['gobo', 'Gobo', 'gobo'], ['more', 'Speed', 'tempo']], sceneTab, v => { sceneTab = v; renderScene(); });
 tabs('sgr', [['both', 'Both', 'both'], ['spot', 'Spots', 'spot'], ['beam', 'Wash', 'beam']], presetGroup, v => { presetGroup = v; renderScene(); });
 tabs('songtabs', [['look', 'Look', 'eye'], ['plan', 'Overview', 'scenes'], ['character', 'Character', 'dimmer'], ['colors', 'Colors', 'color'], ['parts', 'Parts', 'tempo']], songTab, v => { songTab = v; document.querySelectorAll('[data-o-tab]').forEach(e => e.hidden = e.dataset.oTab !== v); });
-tabs('ltabs', [['patch', 'Fixtures', 'fixtures'], ['aim', 'Limits', 'area'], ['profile', 'Profile', 'edit'], ['dmx', 'DMX', 'numbers'], ['general', 'General', 'tempo']], setupTab, v => { setupTab = v; document.querySelectorAll('[data-l-tab]').forEach(e => e.hidden = e.dataset.lTab !== v); setPulse(false); setWheelTest(null); $('rigUndo').hidden = v === 'dmx' || v === 'general'; renderBackup(); aiming = v === 'aim'; tracing = false; if (aiming) pickFixture(aimed); fitStage(); });
-setStrobe(strobeOk); fader('st', intensity); fader('of', offset); showLimits(); showRest();
+tabs('ltabs', [['patch', 'Fixtures', 'fixtures'], ['aim', 'Limits', 'area'], ['profile', 'Profile', 'edit'], ['dmx', 'DMX', 'numbers'], ['general', 'General', 'tempo']], setupTab, v => { setupTab = v; document.querySelectorAll('[data-l-tab]').forEach(e => e.hidden = e.dataset.lTab !== v); setPulse(false); setWheelTest(null); setRaw(); $('rigUndo').hidden = v === 'dmx' || v === 'general'; renderBackup(); aiming = v === 'aim'; tracing = false; if (aiming) pickFixture(aimed); fitStage(); });
+setStrobe(strobeOk); fader('st', intensity); fader('of', offset); showLimits(); showRest(); showOutput(); $('netBox').hidden = $('rawBox').hidden = !window.BRIDGE;
 setLatch(latch); setAuto(auto); $('memNote').textContent = `Character, colors and ratings are remembered in ${window.BRIDGE ? 'the add-on' : 'this browser'}.`; $('power').innerHTML = icon('power'); refreshSong(); renderScene(); renderTimeline(); renderArea(); renderEffects(); renderOverrides(); rigChanged(); showScreen();
 if (window.BRIDGE) { $('source').prepend(new Option('Music Assistant', 'bridge')); $('source').value = 'bridge'; pl.switchTo('bridge'); pl.play(); renderTimeline(); refreshSong(); pl.connect(bridgeChanged); bridgeChanged(); } else pl.seek(26 * 60 / 124); if (!window.BRIDGE && !matchMedia('(prefers-reduced-motion:reduce)').matches) pl.play(); renderTransport(); loop();
 const h = window.claude?.hot; h?.snapshot?.(() => ({ kind: pl.kind, pos: pl.time() })); h?.ready?.(d => { if (!d) return; if (Music.DEMOS[d.kind]) { if (d.kind !== 'demo') { $('source').value = d.kind; pl.switchTo(d.kind); pl.play(); renderTransport(); renderTimeline(); refreshSong(); } pl.seek(d.pos || 0); }  });

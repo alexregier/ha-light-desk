@@ -381,8 +381,9 @@ class Engine {
     // Heads gather in the dark right before a peak that opens from the middle, so the beams fly apart with it.
     if (x.gather) compute({ ...look, movement: 'center', beamMovement: 'center' }, m, ctl.intensity, rig, ctl.area).forEach((c, i) => { fresh[i].pan = c.pan; fresh[i].tilt = c.tilt; });
     this.fade = clamp(this.fade + dt / (this.duration || .01)); const k = this.fade * this.fade * (3 - 2 * this.fade);
+    const first = x.entry ? Math.min(...fresh.map((f, i) => f.off ? Infinity : entryDelay(x.entry, i, fresh.length))) : 0; // the entrance starts at the first lamp that is lit at all
     fresh.forEach((f, i) => {
-      const v = this.from && this.from[i], since = x.entry ? x.entry.at - entryDelay(x.entry, i, fresh.length) : null; f.since = since;
+      const v = this.from && this.from[i], since = x.entry ? x.entry.at - Math.max(0, entryDelay(x.entry, i, fresh.length) - first) : null; f.since = since;
       if (since !== null) { const g = clamp(since / Math.max(.1, x.entry.span / 3)); f.dim = lerp(x.entry.cut ? 0 : v ? v.dim : 0, f.dim, g); } else if (v && k < 1) f.dim = lerp(v.dim, f.dim, k);
       if (v && k < 1) { if (f.wheel < 0) f.rgb = f.rgb.map((c, j) => lerp(v.rgb[j], c, k)); f.angle = lerp(v.angle, f.angle, k); f.zoom = lerp(v.zoom, f.zoom, k); }
       if (prev) { const max = 2.4 * dt; f.pan = prev[i].pan + clamp(f.pan - prev[i].pan, -max, max); f.tilt = prev[i].tilt + clamp(f.tilt - prev[i].tilt, -max, max); // motors are slow

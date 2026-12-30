@@ -1,9 +1,9 @@
 name: Light desk
-version: "0.7.0"
+version: "0.8.0"
 image: ghcr.io/alexregier/ha-light-desk
 slug: light_desk
 url: https://github.com/alexregier/ha-light-desk
-description: Light show that follows Music Assistant, with a virtual stage. No real lights yet.
+description: Light show for DMX lamps that follows Music Assistant, with a virtual stage
 arch:
   - amd64
   - aarch64

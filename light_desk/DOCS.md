@@ -1,6 +1,6 @@
 # Light desk
 
-Follows the music in Music Assistant and shows the light show on a virtual stage. Nothing is sent to real lights yet.
+Follows the music in Music Assistant, shows the light show on a virtual stage and sends it to DMX lamps.
 
 ## How it works
 
@@ -17,10 +17,24 @@ It needs a 64-bit system (Raspberry Pi 4 or 5 recommended).
 3. Add the Spotify Connect plugin and link it to that group. Pick the group as the target in the Spotify app.
 4. Open "Light desk" in the Home Assistant sidebar and play a song.
 
+## Real lamps
+
+You need a box that turns Art-Net from the network into DMX, for example an ESP32 with the LuxDMX firmware. Any other Art-Net box works too.
+
+1. Bring the box into your network, set it to Art-Net and give it a fixed address in your router.
+2. Set the DMX address of every lamp as shown under Setup, Fixtures.
+3. Open Setup, DMX. Boxes in your network appear by themselves. Tap yours, or enter its address. Universe 0 is the first one.
+4. Tap "Send light to the lamps".
+5. Pick each lamp under "Test a fixture" and move its channels. If a channel does something else than its name says, correct it under Setup, Profile.
+
+Without music the lamps show the light in breaks. After 10 minutes without music and open pages they go dark, and with the next song they come back.
+
+If the add-on crashes or the Wi-Fi fails, most boxes keep the last light. LuxDMX has a setting for signal loss: choose blackout there, so the lamps go dark after a few seconds.
+
 ## Saving power
 
 - The power button at the top turns everything off for all devices: the player leaves Music Assistant, nothing is analysed and no light is computed. Only the small page server stays, so you can turn it on again. The setting survives a restart.
-- Without music and open pages the light engine goes to sleep after 10 minutes and wakes up by itself.
+- Without music and open pages the light engine goes to sleep after 10 minutes and wakes up by itself. The lamps are dark in between.
 - To free the memory too, stop the add-on in Home Assistant. An automation can do that with the add-on start and stop actions.
 
 ## Room limits
@@ -84,5 +98,6 @@ The backups of Home Assistant contain everything, also all learned songs. Under 
 ## If something is wrong
 
 - **Player does not appear:** look at the add-on log. Home Assistant and Music Assistant must be on the same network, and Music Assistant should be version 2.11 or newer.
+- **Lamps stay dark:** Setup, DMX says if the box answers. If it does, use "Test a fixture" and compare the DMX address of the lamp. If boxes are not found, enter the address: some routers do not pass on the search from cable to Wi-Fi.
 - **Light is early or late:** under Setup, General, play a song with a clear drum, turn on "Flash on every beat" and move "Light timing" until flash and drum are one.
 - **Nothing is playing:** music must go to the group, not to the Sonos speaker directly.
