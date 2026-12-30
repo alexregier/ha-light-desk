@@ -1,11 +1,17 @@
 # Changelog
 
-## 0.8.0
+## 0.9.0
 
 - Real lamps: the light can now be sent to a DMX box in the network (Art-Net), for example an ESP32 with LuxDMX. Setup, DMX finds boxes by itself and shows if yours answers. Off until you turn it on.
 - Test a fixture: one lamp stands still, all others are dark, and you move its channels one by one. Shows if the profile fits the lamp.
 - The lamps go dark when you turn the output or the desk off, when the add-on stops, and after 10 minutes without music and open pages.
 - When a band comes in after a quiet part, the light no longer stays dark for a moment if only the outer lamps are in use.
+
+## 0.8.0
+
+- Follows the drums that are really played: looks with "Beat pulse" now light up with kick and snare instead of on every beat. If both kinds of lamps pulse, kicks belong to the spots and snares to the washes. The name of the look then says "Kick and snare". Without drums it pulses with the beat as before.
+- The beat is right more often: fast songs were sometimes followed half a beat off. Snares now tell the beat from the middle between two.
+- Remembers the beats of a song. After one play they are right from the first second, also in a quiet intro. Songs learned before need one more play for this.
 
 ## 0.7.0
 

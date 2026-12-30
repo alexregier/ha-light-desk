@@ -1,5 +1,5 @@
 name: Light desk
-version: "0.8.0"
+version: "0.9.0"
 image: ghcr.io/alexregier/ha-light-desk
 slug: light_desk
 url: https://github.com/alexregier/ha-light-desk

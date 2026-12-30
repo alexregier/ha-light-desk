@@ -9,6 +9,6 @@ ARG BUILD_VERSION=dev
 ARG BUILD_ARCH=aarch64
 LABEL io.hass.type="app" io.hass.version="${BUILD_VERSION}" io.hass.arch="${BUILD_ARCH}" org.opencontainers.image.source="https://github.com/alexregier/ha-light-desk"
 WORKDIR /app
-COPY analyzer.py lyrics.py mood.py repeats.py songs.py bridge.py server.js artnet.js /app/
+COPY analyzer.py grid.py lyrics.py mood.py repeats.py songs.py bridge.py server.js artnet.js /app/
 COPY www /app/www
 CMD ["python", "/app/bridge.py"]

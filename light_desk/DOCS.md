@@ -72,6 +72,12 @@ For your own presets, both are under Presets, Dimmer. This needs at least four l
 
 When the music clearly gets louder at the start of a peak, or the bass comes in, the light opens from the middle outwards, runs through the row or hits all at once. Song, Overview says which one belongs to the song. If the music hardly changes there, the look just starts.
 
+## Beats and drums
+
+Looks with "Beat pulse" follow the kick and the snare that are really played. If both kinds of lamps pulse, kicks light the spots and snares the washes. Where no drums play, and if you choose a speed or offset by hand, they pulse with the beat. Very fast drums are thinned out, so nothing flashes more than about four times a second.
+
+After one play of at least 40 percent of a song its beats are remembered and right from the start the next time. This needs a steady tempo, some live recordings have none. If the count is off, use "This is beat one".
+
 ## Song library
 
 The list button next to the song name shows every learned song. Pick one to look at its parts, colors and character and to change them, also while something else plays. The stage then shows this song on your screen only. "Unsure" marks songs whose parts could easily be wrong: one part fills nearly everything, or slightly different limits would give other parts.

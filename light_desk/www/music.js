@@ -136,7 +136,7 @@ class Player {
 /* Music Assistant state m, received dt seconds ago, continued until now. The add-on has already applied the light timing. */
 function follow(m, dt) {
   if (!m || !m.playing || m.bpm === undefined || dt > 3) return { beat: Date.now() / 1000 % 86400, bpm: 60, level: 0, section: 'calm', nth: 0, beatsIn: 0, len: Infinity, next: '', nextIn: Infinity, idle: true };
-  const d = dt * m.bpm / 60, end = Number.isFinite(m.nextIn); return { ...m, pos: Number.isFinite(m.pos) ? m.pos + dt : null, beat: m.beat + d, beatsIn: Math.max(0, m.beatsIn + d), nextIn: end ? m.nextIn - d : Infinity, len: m.section === 'build' && end ? m.beatsIn + m.nextIn : Infinity };
+  const d = dt * m.bpm / 60, end = Number.isFinite(m.nextIn); return { ...m, hits: Array.isArray(m.hits) ? m.hits.map(([t, ...x]) => [t - dt, ...x]) : null, pos: Number.isFinite(m.pos) ? m.pos + dt : null, beat: m.beat + d, beatsIn: Math.max(0, m.beatsIn + d), nextIn: end ? m.nextIn - d : Infinity, len: m.section === 'build' && end ? m.beatsIn + m.nextIn : Infinity };
 }
 /* Parts of a song as [[start in seconds, kind], ...], the first one at 0. Every edit returns a new list. */
 const Parts = {

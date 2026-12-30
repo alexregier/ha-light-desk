@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from grid import Grid, clean, fit
 from lyrics import Line, stretches
 from repeats import find_chorus
 
@@ -102,6 +103,7 @@ class Song:
         self.judged: list = []  # method and limits behind parts
         self.ones: list[float] = []  # some moments that are the first beat of a bar
         self.one_by_hand = False
+        self.grid: Grid = []  # its beats, empty until it was heard long enough
 
     @property
     def heard(self) -> float:
@@ -172,7 +174,7 @@ class Song:
     # --- file ---
     def dump(self) -> dict:
         x = np.where(np.isnan(self.cells), 0, np.clip(np.nan_to_num(self.cells) + 100, 1, 120) * 2).round().astype(np.uint8)
-        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "unsure": self.unsure, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "mood": self.mood,
+        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "unsure": self.unsure, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "grid": self.grid, "mood": self.mood,
                 "tones": base64.b64encode(np.round(self.tones * 255).astype(np.uint8).tobytes()).decode() if self.tones.any() else "",
                 "cells": base64.b64encode(x.tobytes()).decode(), "count": base64.b64encode(self.count.tobytes()).decode()}  # fmt: skip
 
@@ -199,6 +201,7 @@ class Song:
         if isinstance(d.get("mood"), dict):
             s.mood = {str(k): float(v) for k, v in d["mood"].items()}
         s.ones, s.one_by_hand = [float(x) for x in d.get("ones") or []], bool(d.get("oneByHand"))
+        s.grid = clean(d.get("grid") or [])
         return s
 
 
@@ -491,6 +494,8 @@ class Listener:
         self.live: list[Part] = []  # parts as they came, in song time
         self.noted: float | None = None  # song time up to which cells are noted in this go
         self.fresh = 0  # cells noted since the last save
+        self.beats: list[tuple[float, float, float]] = []  # song time, beat and tempo as followed in this go
+        self.snares: list[tuple[float, float]] = []  # song time and strength
         self.since = 0  # first cell of this go
         self.run, self.counted = 0, False  # cells noted in this play, and whether it already counts as one
         self.before: tuple = ()  # what was going on before a pause
@@ -527,7 +532,7 @@ class Listener:
         if last:
             self.before = (last.title, last.artist, last.duration), self.live, self.run, self.counted, last
         self.times, self.live, self.noted, self.fresh, self.known, self.sizes, self.turns = [], [], None, 0, [], {}, {}
-        self.song, self.run, self.counted = None, 0, False
+        self.song, self.run, self.counted, self.beats, self.snares = None, 0, False, [], []
         self.restart_guess()
         if title and 20 <= duration <= 1200:  # no radio streams, no mixes of an hour
             key = (title, artist, duration)
@@ -554,6 +559,14 @@ class Listener:
         last = next((z for t, z in reversed(self.times) if t <= at), None)
         if last is None or abs(last - zero) > 0.15 or self.times[-1][1] is None:  # smaller differences are only jitter
             self.times = [x for x in self.times if x[0] < at][-20:] + [(at, zero)]
+
+    def beat(self, t: float, beat: float, bpm: float, hits: list[tuple[float, int, float]]) -> None:
+        """Where the beats are, found by ear. Twice a second is enough. hits: as in Analyzer"""
+        p = self.position(t)
+        if p is not None and (not self.beats or not 0 <= p - self.beats[-1][0] < 0.5):
+            last = max(self.beats[-1][0], p - 2) if self.beats else p
+            self.beats.append((p, beat, bpm))
+            self.snares += [(at - t + p, v) for at, kind, v in hits if kind == 1 and last < at - t + p <= p]
 
     def lose(self, at: float) -> None:
         """A skip or seek: from then on the position is not known until Music Assistant tells it."""
@@ -702,7 +715,10 @@ class Listener:
             if s.plays > 1:  # what an earlier play heard cleanly counts
                 s.cut = [0.0 if s.count[0] else s.cut[0], 0.0 if s.count[-1] else s.cut[1]]
 
+            beats, snares = self.beats, self.snares
+
             def keep() -> None:
+                s.grid = fit(beats, s.duration, snares) or s.grid
                 s.judge(self.library.limits)
                 self.library.put(s)
 
@@ -780,7 +796,7 @@ class Listener:
         self.library.forget(s)
         self.restart_guess()
         self.song, self.known, self.sizes, self.turns, self.before = Song(s.title, s.artist, s.duration), [], {}, {}, ()
-        self.live, self.noted, self.fresh, self.run, self.counted = [], None, 0, 0, False
+        self.live, self.noted, self.fresh, self.run, self.counted, self.beats, self.snares = [], None, 0, 0, False, [], []
         self.version += 1
 
     def parts_around(self, t: float, snap: Callable[[float, bool], float]) -> dict | None:
