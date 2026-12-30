@@ -105,6 +105,13 @@ const L = $('timeline'), seekTo = e => { const r = L.getBoundingClientRect(); if
 L.addEventListener('keydown', e => { const d = { ArrowRight: 5, ArrowLeft: -5 }[e.key]; if (d) { e.preventDefault(); pl.seek(pl.time() + d); } });
 const tap = () => { if (!pl.playing) { pl.play(); renderTransport(); } const t = pl.time(), T = pl.tap; if (taps.length && t - taps[taps.length - 1] > 2) taps = []; taps.push(t); if (taps.length > 12) taps.shift(); const n = taps.length;
   if (n > 2) { const prev = (t - T.origin) * T.bpm / 60 - T.from, m = (n - 1) / 2, mt = taps.reduce((a, b) => a + b) / n; let z = 0, q = 0; taps.forEach((x, i) => { z += (i - m) * (x - mt); q += (i - m) ** 2; }); const per = z / q; T.bpm = clamp(60 / per, 40, 220); T.origin = mt - m * 60 / T.bpm; T.from = (t - T.origin) * T.bpm / 60 - Math.max(0, prev); $('tapBtn').textContent = 'Tap: ' + T.bpm.toFixed(1) + ' BPM'; } };
+/* Every button lights up for a moment when it is used, so you see that it was taken. Some lists are drawn again by the click: then the button in the same place. */
+const BLINK = [{ background: '#f5c62c', color: '#0c0c0d' }, { background: '#f5c62c', color: '#0c0c0d', offset: .35 }, {}]; // yellow, as white means on
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('button'); if (!b || b.dataset.f) return; // those light up while they are held
+  const box = b.parentElement?.closest('[id]'), at = box ? [...box.querySelectorAll('button')].indexOf(b) : -1;
+  requestAnimationFrame(() => (b.isConnected ? b : box?.isConnected && box.querySelectorAll('button')[at])?.animate?.(BLINK, 450));
+}, true);
 $('tapBtn').addEventListener('pointerdown', tap); $('tapBtn').addEventListener('click', e => { if (!e.detail) tap(); });
 $('parts').innerHTML = Object.entries(PARTS).map(([k, t]) => `<button data-t="${k}" aria-pressed="${k === 'calm'}">${t[0]}</button>`).join('');
 $('parts').onclick = e => { const k = e.target.dataset.t; if (!k) return; const T = pl.tap; T.section = k; T.idx++; T.from = Math.round((pl.time() - T.origin) * T.bpm / 60); for (const b of $('parts').children) press(b, b.dataset.t === k); };

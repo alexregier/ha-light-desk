@@ -5,6 +5,7 @@
 - Steadier beat: some songs were in time, then confused for a few seconds, then right again. The tempo was mixed up with two thirds or four fifths of it for a moment. Now the eighths and more of the song decide, and a fill or a break no longer moves a beat that was right before. Real changes of tempo are still followed within about 5 to 10 seconds.
 - "Bloom" is used much less, in about one of eight looks of a peak instead of one of three. In some of them the light now opens with the beat instead of once per bar.
 - The biggest peak of a song no longer always opens from the middle. It opens the way that belongs to the song, and more songs run through the row or hit at once.
+- Buttons light up for a moment when you tap them.
 - Beats remembered by 0.8 and 0.9 are learned again, as some have the wrong tempo. Parts, colors and everything else of your songs stay.
 
 ## 0.9.0
