@@ -86,6 +86,24 @@ const DIMMER = {
 const GOBOS = ['open', 'bubbles', 'zebra', 'maze', 'swirl', 'burst', 'clover', 'ring'];
 const LABELS = { still: 'Still', center: 'To center', fan: 'Fan', circle: 'Circles', eight: 'Figure eight', wave: 'Wave', cross: 'Cross', sweep: 'Sweep', mirror: 'Mirror', steps: 'Steps', random: 'Random', full: 'Steady', off: 'Off', breathe: 'Breathe', pulse: 'Beat pulse', double: 'Double pulse', roll: 'Rolling wave', bloom: 'Bloom', chase: 'Chase', bounce: 'Bounce', alternate: 'Alternate', pairs: 'Pairs', sparkle: 'Sparkle', open: 'Open', bubbles: 'Bubbles', zebra: 'Zebra', maze: 'Maze', swirl: 'Swirl', burst: 'Burst', clover: 'Clover', ring: 'Ring', single: 'Color 1 only', split: 'Spots color 1, wash color 2', bar: 'Swap every bar', blend: 'Blend' };
 
+/* Beat pulse that follows the drums that are really played instead of the grid. hits: [seconds from now, 0 kick or 1 snare, strength], null if no drums play.
+   Hits closer together than FLASH_GAP are left out, whatever the drummer does, and a snare goes before a kick. */
+const FLASH_GAP = .22;
+class Drums {
+  constructor() { this.t = 0; this.last = -9; this.seen = [-9, -9]; this.hit = [[-9, 0], [-9, 0]]; }
+  step(hits, dt) {
+    this.t += dt; if (!hits) return;
+    for (const [at, kind, v] of hits) {
+      const when = this.t + at; if (at > 0 || at < -.12 || when - this.seen[kind] < .07) continue; this.seen[kind] = when;
+      const gap = when - this.last; if (gap < FLASH_GAP && gap > .04) continue;
+      if (kind === 0 && hits.some(([b, k]) => k === 1 && b - at > .04 && b - at < FLASH_GAP)) continue;
+      if (gap > .04) this.last = when; this.hit[kind] = [when, .55 + .45 * clamp(v)];
+    }
+  }
+  /* Light from 0 to 1. kick, snare: how much each counts for these lamps */
+  light(kick, snare, bpm) { const f = ([at, v]) => v * Math.exp(-3.2 * (this.t - at) * clamp(bpm, 90, 150) / 60); return clamp(Math.max(kick * f(this.hit[0]), snare * f(this.hit[1]))); }
+}
+
 /* A look drives two groups: spots (movement, dimmer, gobo, twoTone) and the wash or beam group (beamMovement, beam = its dimmer).
    zone = which part of the row is lit. row = the dimmer pattern runs through all fixtures as one row, if both groups have the same one. */
 const L = (id, name, o) => ({ id, name, color: 'split', movement: 'still', dimmer: 'full', gobo: 'open', zoom: .3, beamMovement: 'still', beam: 'off', tempo: 1, size: 1, brightness: 1, twoTone: false, zone: 'all', row: false, ...o });
@@ -314,7 +332,7 @@ function nearestTwoTone(p, c, c2) { // two-tone wheel position that holds the ma
 }
 
 const AREA = { spot: { x: 0, y: 0, b: 1, h: 1 }, beam: { x: 0, y: 0, b: 1, h: 1 } }; // movement area per group: center (-1 to 1), width and depth (0 to 1)
-function compute(look, m, intensity, rig, area = AREA) {
+function compute(look, m, intensity, rig, area = AREA, drums = null) {
   const colorBeat = m.beat * (/chase|beat/.test(look.color) ? dimmerSpeed('pulse', look.fx?.colorSpeed || 1, m.bpm) : look.fx?.colorSpeed || 1), c = look.colors.map(rgb), pr = rig.fixtures.map(l => profileOf(rig, l)), n = pr.length, count = { spot: 0, beam: 0 };
   const k = { spot: 0, beam: 0 };
   const wheel = pr.find(p => p.colorwheel.length && has(p, 'colorwheel')); if (look.color === 'single' && wheel) c[0] = rgb(wheel.colorwheel[nearestColor(wheel, c[0])].color); // washes match the wheel
@@ -322,9 +340,11 @@ function compute(look, m, intensity, rig, area = AREA) {
   const on = p => (groupOf(p) === 'spot' ? look.dimmer : look.beam) !== 'off', zone = pr.some((p, i) => on(p) && inZone(look.zone, i, n)) ? look.zone : 'all'; // never an empty zone
   const lit = pr.map((p, i) => inZone(zone, i, n)), all = lit.filter(Boolean).length; pr.forEach((p, i) => { if (lit[i]) count[groupOf(p)]++; });
   const row = look.row && look.dimmer === look.beam && (look.fx?.spot?.dimmerSpeed || 0) === (look.fx?.beam?.dimmerSpeed || 0); let r = 0;
+  // Two groups that both pulse share the drums: kicks belong to the spots, snares to the washes. One alone takes both.
+  const shared = !row && look.dimmer === 'pulse' && look.beam === 'pulse', drum = drums && { spot: .22 + .78 * drums.light(1, shared ? .3 : 1, m.bpm), beam: .22 + .78 * drums.light(shared ? .3 : 1, 1, m.bpm) };
   return pr.map((p, i) => {
     const gr = groupOf(p), spot = gr === 'spot', S = look.fx?.[gr] || {}, [q, t] = MOVES[spot ? look.movement : look.beamMovement](n > 1 ? i / (n - 1) * 2 - 1 : .3, m.beat * (S.speed || look.tempo), { size: S.size ?? 1, spread: S.spread ?? 1, offset: S.offset ?? undefined }), w = spot ? 0 : 1;
-    const place = lit[i] ? k[gr]++ : 0, seat = lit[i] ? r++ : 0, dk = spot ? look.dimmer : look.beam, level = !lit[i] ? 0 : 1 - (1 - DIMMER[dk](row ? seat : place, row ? all : count[gr], m.beat * dimmerSpeed(dk, S.dimmerSpeed || look.dimmerTempo || 1, m.bpm), S.dimmerOffset ?? undefined)) * (dk === 'off' ? 1 : S.depth ?? 1);
+    const place = lit[i] ? k[gr]++ : 0, seat = lit[i] ? r++ : 0, dk = spot ? look.dimmer : look.beam, level = !lit[i] ? 0 : 1 - (1 - (drum && dk === 'pulse' ? drum[gr] : DIMMER[dk](row ? seat : place, row ? all : count[gr], m.beat * dimmerSpeed(dk, S.dimmerSpeed || look.dimmerTempo || 1, m.bpm), S.dimmerOffset ?? undefined))) * (dk === 'off' ? 1 : S.depth ?? 1);
     const hasWheel = has(p, 'colorwheel') && p.colorwheel.length > 0, f = colorAt(look.color, { i, n, k: place, m: count[gr] || 1, wash: w, stepped: hasWheel, b: colorBeat }, c);
     const hb = hasWheel && look.twoTone ? nearestTwoTone(p, f, c[spot ? 1 : 0]) : -1, fr = hb >= 0 ? hb : hasWheel ? nearestColor(p, f) : -1;
     const g = has(p, 'gobo') && p.gobos.some(x => x.pattern === look.gobo) ? look.gobo : 'open';
@@ -336,12 +356,12 @@ function compute(look, m, intensity, rig, area = AREA) {
 
 class Engine {
   constructor() { this.reset(); }
-  reset() { this.key = ''; this.build = null; this.fade = 1; this.from = null; this.last = null; this.info = {}; }
+  reset() { this.key = ''; this.build = null; this.fade = 1; this.from = null; this.last = null; this.info = {}; this.drums = new Drums(); }
   /* ctl: { auto, scene (look or null), song (songProfile), intensity 0..1, strobeAllowed, blinder, strobe, blackout, area, rest: { light, color } while no music plays,
      overrides: { spot: { movement, dimmer, gobo, speed, dimmerSpeed, size, spread, offset, depth, dimmerOffset }, beam: same without gobo, color, colors, palette, colorSpeed }, limits: { spot, beam } } */
   step(m, dt, ctl, rig = RIG) {
     if (this.last && this.last.length !== rig.fixtures.length) this.reset();
-    let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
+    this.drums.step(m.hits, dt); let look, x = { dark: 1, blinder: 0, strobe: 0 }, source;
     if (ctl.scene) { look = ctl.scene; source = 'scene'; }
     else if (ctl.auto && m.idle && ctl.rest) { // calm and still, from the washes if there are any
       const wash = rig.fixtures.some(l => groupOf(profileOf(rig, l)) === 'beam'), c = ctl.rest.color;
@@ -374,7 +394,10 @@ class Engine {
       this.from = this.last; this.key = key; this.fade = this.from ? 0 : 1;
       this.duration = (override ? .4 : source === 'scene' ? .5 : x.fade || 4) * 60 / m.bpm;
     }
-    const rest = source === 'rest', fresh = compute(look, rest ? { ...m, level: 1 } : m, rest ? 1 : ctl.intensity, rig, ctl.area), prev = this.last;
+    // Chosen by hand, a pulse keeps to the grid if it has its own speed or runs along the lamps.
+    const own = g => ctl.overrides?.[g]?.dimmerSpeed || ctl.overrides?.[g]?.dimmerOffset, drums = source === 'auto' && m.hits && !own('spot') && !own('beam') && (look.dimmer === 'pulse' || look.beam === 'pulse') ? this.drums : null;
+    if (drums) look.name = look.name.replaceAll(LABELS.pulse, 'Kick and snare');
+    const rest = source === 'rest', fresh = compute(look, rest ? { ...m, level: 1 } : m, rest ? 1 : ctl.intensity, rig, ctl.area, drums), prev = this.last;
     // Lamps that are switched off stay where they are. If the next part is close and known, they already go to its first look.
     const soon = source === 'auto' && m.nextIn <= 4 && ctl.song.looks[m.next]?.[0], ahead = soon && fresh.some(f => f.off) ? compute(soon, m, ctl.intensity, rig, ctl.area) : null;
     fresh.forEach((f, i) => { const to = f.off && (ahead || prev)?.[i]; if (to) { f.pan = to.pan; f.tilt = to.tilt; } });

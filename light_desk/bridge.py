@@ -29,6 +29,7 @@ from aiosendspin.noise.keys import Identity
 from aiosendspin.noise.trust_store import FileClientPairingStore
 
 from analyzer import Analyzer
+from grid import count_from
 from lyrics import look_up
 from songs import CALM, PEAK, Library, Listener
 
@@ -323,6 +324,7 @@ class Bridge:
             t = now + self.offset
             part = self.part(now)
             self.ear.tick(now, part["section"], self.analyzer.sound)
+            self.keep_beats(now)
             self.count_bars(now)
             out |= self.analyzer.state(t, self.part(t)) | {"character": self.character(now), "mood": bool(self.ear.song and self.ear.song.mood), "pos": self.ear.position(now)}
         return out | self.song
@@ -334,6 +336,16 @@ class Bridge:
         if known:
             return known
         return self.ear.by_lyrics(t, heard) or heard
+
+    def keep_beats(self, now: float) -> None:
+        """Leads the analysis with the beats remembered for this song, or notes them for the next time."""
+        a, s, p = self.analyzer, self.ear.song, self.ear.position(now)
+        if not s or p is None or a.song_t > now or (a.external and a.external[-1][0] > a.end_time - 6):
+            return
+        if s.grid and not a.guide and not a.misled:
+            a.lead(count_from(s.grid, s.ones), now - p, "told" if s.one_by_hand else "heard" if s.ones else "", now)
+        elif a.locked and not a.guide:
+            self.ear.beat(now, a.beat_at(now), a.anchor_at(now)[2], a.hits)
 
     def count_bars(self, now: float) -> None:
         """Remembers where the first beats are, and uses that the next time."""

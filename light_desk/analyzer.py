@@ -14,6 +14,11 @@ import numpy as np
 RATE = 100  # feature frames per second
 WIN = 2048
 KEEP = 120 * RATE
+DRUMS = np.concatenate([[30, 50, 70, 90, 120, 160], np.geomspace(200, 14000, 20)])  # edges of the bands in which drums are looked for, in Hz
+LOW, BODY, NOISE = slice(0, 5), slice(5, 9), slice(12, 25)  # kick; skin and wires of a snare. A guitar rises in some of the high bands, a snare in all
+SNARE = 12  # how much more than an average moment a snare says about where the beats are
+STEP = (1.6, 1.4)  # how many times louder the bands of a kick and a snare have to get at once
+HIT_DELAY = 0.01  # seconds from a hit to the frame in which it shows
 
 
 class Analyzer:
@@ -25,6 +30,8 @@ class Analyzer:
         self.window = np.hanning(WIN).astype(np.float32)
         edges = 110 * 2 ** (np.arange(41) / 9)  # 40 bands of notes, to notice when the chord changes
         self.notes = np.stack([(f >= a) & (f < b) if ((f >= a) & (f < b)).any() else np.abs(f - (a + b) / 2) == np.abs(f - (a + b) / 2).min() for a, b in zip(edges, edges[1:], strict=False)]).astype(np.float32)
+        wide = np.stack([(f >= a) & (f < b) for a, b in zip(DRUMS, DRUMS[1:], strict=False)]).astype(np.float32)
+        self.strokes = wide / wide.sum(1, keepdims=True).clip(1)
         self.ease = (0.0, 0.0)  # learned from corrections: shifts the limits for calm and peak, in dB
         self.reset()
 
@@ -34,20 +41,26 @@ class Analyzer:
         self.db = np.zeros((0, 3), np.float32)  # loudness per band
         self.onset = np.zeros(0, np.float32)
         self.tone = np.zeros((0, 40), np.float32)  # loudness per note band
+        self.drum = np.zeros((0, len(DRUMS) - 1), np.float32)  # loudness per drum band
+        self.hits: list[tuple[float, int, float]] = []  # drum hits: time, 0 kick or 1 snare, strength up to 1
+        self.strong = [0.0, 0.0]  # loudness of a usual kick and snare in this song
         self.changes: list[tuple[int, float]] = []  # per beat of this song: number, how much the harmony changed there
         self.one = ""  # how we know which beat is the first of a bar: '', 'heard', 'told'
         self.one_at, self.one_by = 0.0, 0  # the count is right from this time on, before that it was off by this
         # Analysis runs ahead of playback, so older tempo values are still needed: (time, beat at that time, bpm)
         self.anchors: list[tuple[float, float, float]] = [(0.0, 0.0, 120.0)]
+        self.guide: tuple[np.ndarray, np.ndarray] | None = None  # remembered beats: times and beats, straight in between
+        self.late, self.against, self.misled = 0.0, 0, False  # how much later they come, checks in a row that contradict, given up in this song
         self.locked = False
         self.votes, self.candidate = 0, 0.0
+        self.astray = 0  # checks in a row that found the beats half a beat away
         self.parts: list[tuple[float, str, int]] = []  # start time, name, how many before in this song
         self.song_t = 0.0  # when the song starts that is being analysed
         self.next_song: float | None = None  # announced, but its audio is not here yet
         self.since = 0.0  # continuous audio since then: no skip, same song
         self.characters: list[tuple[float, dict]] = []  # per song: start, last measurement
         self.external: list[tuple[float, bool]] = []  # beats from Music Assistant
-        self.last_track = self.last_part = self.last_character = 0
+        self.last_track = self.last_part = self.last_character = self.last_hit = 0
         self.want: tuple[str, float, int] = ("", 0.0, 0)
         self.held, self.verse = 0, -60.0
 
@@ -62,11 +75,13 @@ class Analyzer:
             self.reset()
             self.t0 = self.song_t = self.since = play_time
         self.buf = np.concatenate([self.buf, mono])
-        rows, flux, tones = [], [], []
+        rows, flux, tones, strokes = [], [], [], []
         while len(self.buf) >= WIN:
             spec = np.abs(np.fft.rfft(self.buf[:WIN] * self.window)) ** 2
             rows.append([10 * math.log10(float(spec[b].sum()) / WIN**2 * 8 + 1e-9) for b in self.bands])
-            tones.append(np.sqrt(self.notes @ spec.astype(np.float32)))
+            spec = spec.astype(np.float32)
+            tones.append(np.sqrt(self.notes @ spec))
+            strokes.append(np.sqrt(self.strokes @ spec))
             self.buf = self.buf[self.hop :]
         if not rows:
             return
@@ -78,9 +93,11 @@ class Analyzer:
         self.db = np.concatenate([self.db, new])
         self.onset = np.concatenate([self.onset, flux])
         self.tone = np.concatenate([self.tone, np.array(tones, np.float32)])
+        self.drum = np.concatenate([self.drum, np.array(strokes, np.float32)])
         if len(self.db) > KEEP + 1000:
             drop = len(self.db) - KEEP
-            self.db, self.onset, self.tone = self.db[drop:], self.onset[drop:], self.tone[drop:]
+            self.db, self.onset, self.tone, self.drum = self.db[drop:], self.onset[drop:], self.tone[drop:], self.drum[drop:]
+            self.last_hit -= drop
             self.t0 += drop / RATE
             self.last_track -= drop
             self.last_part -= drop
@@ -92,6 +109,9 @@ class Analyzer:
             self.last_track = n
             self.track()
             self.find_one()
+        if n - self.last_hit >= 50:
+            self.last_hit = n
+            self.find_hits()
         if n - self.last_part >= 25 and in_song >= 300:
             self.last_part = n
             self.find_part()
@@ -115,8 +135,9 @@ class Analyzer:
         if self.t0 is None:
             return
         i = max(0, int((from_time - self.t0) * RATE))
-        self.db, self.onset, self.tone, self.buf = self.db[:i], self.onset[:i], self.tone[:i], self.buf[:0]
-        self.changes, self.one = [], ""  # the count starts again
+        self.db, self.onset, self.tone, self.drum, self.buf = self.db[:i], self.onset[:i], self.tone[:i], self.drum[:i], self.buf[:0]
+        self.hits, self.last_hit = [h for h in self.hits if h[0] < from_time], min(self.last_hit, i)
+        self.changes, self.one, self.guide = [], "", None  # the count starts again
         self.t0 = from_time - i / RATE if i else from_time
         self.parts = [p for p in self.parts if p[0] < from_time]
         self.anchors = [a for a in self.anchors if a[0] < from_time] or self.anchors[:1]
@@ -136,10 +157,11 @@ class Analyzer:
             self.start_song(at)
 
     def start_song(self, at: float) -> None:
+        self.strong, self.astray = [0.0, 0.0], 0
         self.next_song, self.song_t, self.since, self.locked, self.votes = None, at, at, False, 0
         self.parts = [p for p in self.parts if p[0] < at - 0.5] + [(at, "calm", 0)]
         self.want, self.verse = ("", 0.0, 0), -60.0
-        self.changes, self.one = [], ""
+        self.changes, self.one, self.guide, self.misled = [], "", None, False
 
     def add_beat(self, at: float, downbeat: bool) -> None:
         """A beat that Music Assistant worked out itself. Better than ours, so it wins."""
@@ -175,17 +197,74 @@ class Analyzer:
         at, beat, bpm = self.anchor_at(t)
         return beat + (t - at) * bpm / 60
 
+    def pulse(self, begin: int) -> np.ndarray:
+        """Where something begins to sound, per frame from this one on. All 0 in silence."""
+        o = self.onset[begin:].astype(np.float64)
+        mean = o.mean() if len(o) else 0
+        if mean < 1e-3:
+            return np.zeros(len(o))
+        o = np.minimum(o, mean * 7)
+        # Snares fall on the beat, kicks and guitars often between two. Without this fast songs are easily followed half a beat off.
+        # But a kick on every beat, as in house, wins against something that sounds between all of them: that is a hi-hat, a snare comes on every second beat.
+        recent = [h for h in self.hits if h[0] > self.frame_time(begin)]
+        kicks, snares = (np.diff([h[0] for h in recent if h[1] == k]) for k in (0, 1))
+        step = float(np.median(kicks)) if len(kicks) >= 6 else 0.0
+        floor = 0.3 < step < 0.75 and (np.abs(kicks / step - 1) < 0.08).mean() > 0.8 and len(snares) > 0 and float(np.median(snares)) < 1.3 * step
+        for t, kind, v in recent:
+            i = round((t - self.frame_time(0)) * RATE + 1.5) - begin
+            if kind == (0 if floor else 1) and 1 <= i < len(o) - 1:
+                o[i - 1 : i + 2] += SNARE * mean * v * np.array([0.5, 1, 0.5])
+        return o
+
+    def lead(self, grid: list[list[float]], zero: float, counted: str, now: float) -> None:
+        """This song is known: its beats, its start on our clock and whether the first beat of a bar is, too. Counts from now on."""
+        t, b = np.array(grid, float).T
+        b = b + 4 * round((self.beat_at(now) - float(np.interp(now, t + zero, b))) / 4)  # no big jump in the count
+        self.guide, self.late, self.against, self.locked = (t + zero, b), 0.0, 0, True
+        self.changes, self.one, self.one_at, self.one_by, self.astray, self.votes = [], counted, now, 0, 0, 0
+        self.follow(now)
+
+    def follow(self, since: float | None = None) -> bool:
+        """The remembered beats, moved to where they are heard: the position in a song is only known to about a tenth of a second. False: they do not fit."""
+        t, b = self.guide
+        end = self.end_time
+        begin = max(self.frame(self.since), len(self.onset) - 1200)
+        o, first = self.pulse(begin), self.frame_time(begin) + 1.5 / RATE
+        n0, n1 = math.ceil(np.interp(first, t, b)), math.floor(np.interp(end, t, b))
+        if n1 - n0 >= 4 and o.any():
+            at = np.interp(np.arange(n0, n1 + 1), b, t)
+            beat = float(np.median(np.diff(at)))
+            shifts = np.arange(-beat / 2, beat / 2, 0.005)
+            score = np.interp((at[:, None] + shifts - first) * RATE, np.arange(len(o)), o, 0, 0).mean(0)
+            near = np.abs(shifts) <= min(0.2, 0.42 * beat)
+            likely = np.where(near, score * (1 - 0.3 * (shifts / 0.2) ** 2), 0)
+            i = int(likely.argmax())
+            if score[i] > 1.4 * o.mean():
+                self.late += (1.0 if since is not None else 0.25) * (float(shifts[i]) - self.late)
+            # Another place fits far better, or there are drums and no place fits at all: another recording, or it was learned wrong.
+            nowhere = score.max() < 2.2 * o.mean() and sum(1 for h in self.hits if h[0] > end - 8) >= 8
+            self.against = self.against + 1 if nowhere or score.max() > 1.5 * score[i] else max(0, self.against - 1)
+            if self.against > 20:
+                self.guide, self.locked, self.misled = None, False, True
+                return False
+        begin, step = (since, 4.0) if since is not None else (max(end - 0.4, self.anchors[-1][0] + 0.01), 60.0)
+        while begin < end or since is not None:
+            x, y = np.interp([begin - self.late, begin - self.late + 4], t, b) if begin - self.late + 4 < t[-1] else (0.0, 0.0)
+            bpm = (y - x) * 15 if y > x else self.bpm
+            self.anchor(begin, float(x) if y > x else self.beat_at(begin), float(bpm))
+            begin, since = begin + step, None
+        return True
+
     def track(self) -> None:
         if self.external and self.external[-1][0] > self.end_time - 6:
             return
-        o = self.onset[max(self.frame(self.since), len(self.onset) - 900) :].astype(np.float64)
+        if self.guide and self.follow():
+            return
+        o = self.pulse(max(self.frame(self.since), len(self.onset) - 900))
         n = len(o)
-        if n < 300:
+        if n < 300 or not o.any():
             return
-        mean = o.mean()
-        if mean < 1e-3:
-            return
-        o = np.minimum(o, mean * 7) - mean
+        o -= o.mean()
         power = float((o * o).sum()) or 1.0
         spec = np.fft.rfft(o, 2 * n)
         ac = np.fft.irfft(spec * np.conj(spec))[:n] / np.arange(n, 0, -1)
@@ -229,7 +308,82 @@ class Analyzer:
             self.locked, self.votes = True, 0
             return
         err = now_beat - round(now_beat)
+        self.astray = self.astray + 1 if abs(err) > 0.3 else 0
+        if self.astray >= 5:  # clearly between the beats for some seconds: the start was wrong
+            self.anchor(at, float(round(now_beat)), best[1])
+            self.changes, self.one, self.astray = [], "", 0
+            return
         self.anchor(at, now_beat - err * (0.15 if abs(err) > 0.3 else 0.4), self.bpm + 0.25 * (best[1] - self.bpm))
+
+    # --- drums ---
+    def find_hits(self) -> None:
+        """Kick and snare in the last seconds. Judged again as more arrives, so a hit is final once some seconds after it are here."""
+        begin = max(self.frame(max(self.song_t, self.since)), len(self.drum) - 1200)
+        x, n = self.drum[begin:], len(self.drum) - begin
+        if n < 150:
+            return
+        rise = np.zeros_like(x)
+        rise[5:] = (x[5:] - x[:-5]).clip(0)
+        kick = rise[:, LOW].mean(1)
+        # A snare rises everywhere and stays for a moment. What a kick explains is taken off.
+        after, before = np.stack([x[k : n - 4 + k] for k in range(5)]).mean(0), np.full_like(x, np.inf)
+        before[5:] = np.minimum(np.minimum(x[2:-3], x[1:-4]), x[:-5])
+        up = np.zeros_like(x)
+        up[: n - 4] = (after - before[: n - 4]).clip(0)
+        up = np.minimum(1.5, up / (np.percentile(up, 98, 0) + 1e-9))
+        snare = (np.median(up[:, NOISE], 1) ** 0.4 * up[:, BODY].mean(1) ** 0.6 - 0.4 * up[:, LOW].mean(1)).clip(0)
+        if self.locked:
+            snare = snare * self.usual(snare, begin)
+        since, found = max(0, n - 500), []
+        for kind, line, least, bands in ((0, kick, 0.55, LOW), (1, snare, 0.5, NOISE)):
+            for i, v in self.peaks(line, least, since):
+                here, was = x[i : i + 4, bands].max(0), x[max(0, i - 6) : i - 2, bands].min(0)
+                loud = float((here - was).mean())
+                # A bass line or a strummed guitar swells, a drum jumps. And in a break without drums nothing small may pass for one.
+                if np.median(here / (was + 1e-7)) >= STEP[kind] and loud >= 0.5 * self.strong[kind]:
+                    found.append((self.frame_time(begin + i) - HIT_DELAY * (kind == 0), kind, v))
+                    self.strong[kind] += (0.1 if loud < self.strong[kind] else 0.02) * (loud - self.strong[kind])
+        cut = self.frame_time(begin + since) - 0.02
+        self.hits = [h for h in self.hits if h[0] < cut and h[0] > self.end_time - 60] + sorted(found)
+
+    def drums(self, t: float) -> list | None:
+        """Hits around t as [seconds from t, kind, strength], None if no drums play. A guitar can pass for a snare, hardly ever for a kick, so kicks decide."""
+        beat = 60 / self.anchor_at(t)[2]
+        if sum(1 for at, kind, _ in self.hits if kind == 0 and t - 8 * beat < at < t + 2 * beat) < 2:
+            return None
+        return [[round(at - t, 3), kind, v] for at, kind, v in self.hits if -0.3 < at - t < 0.5]
+
+    def usual(self, line: np.ndarray, begin: int) -> np.ndarray:
+        """Snares keep to their places in the bar. Weight per frame: how strong this place is on average, in sixteenths of two beats."""
+        first, last = self.frame_time(begin), self.frame_time(begin + len(line) - 1)
+        turns = [a[0] for a in self.anchors if first < a[0] < last]
+        t = np.array([first, *turns, last])
+        place = np.interp(first + np.arange(len(line)) / RATE, t, [self.beat_at(x) for x in t])
+        step = np.round(place * 4).astype(int)
+        step -= int(step.min()) // 8 * 8
+        top = np.zeros(int(step.max()) + 1)
+        np.maximum.at(top, step, line)
+        there = np.bincount(step, minlength=len(top)) > 0
+        mean = np.array([top[k::8][there[k::8]].mean() if there[k::8].any() else 0 for k in range(8)])
+        return 0.25 + 0.75 * (mean / (mean.max() + 1e-9))[step % 8] ** 1.5
+
+    @staticmethod
+    def peaks(line: np.ndarray, least: float, since: int) -> list[tuple[int, float]]:
+        """Clear peaks from frame since on, with their strength against the strong ones around."""
+        out: list[tuple[int, float]] = []
+        top = np.lib.stride_tricks.sliding_window_view(line, 9).max(1)
+        measure: dict[int, tuple[float, float]] = {}  # per half second: strong and usual values around it
+        for i in (np.flatnonzero((line[4:-4] >= top) & (line[4:-4] > 0)) + 4).tolist():
+            if i < since or i > len(line) - 6 or (out and i - out[-1][0] < 8):
+                continue
+            v, k = line[i], i // 50
+            if k not in measure:
+                around = np.sort(line[max(0, k * 50 - 275) : k * 50 + 325])
+                measure[k] = float(around[int(0.97 * (len(around) - 1))]), float(around[len(around) // 2])
+            strong, usual = measure[k]
+            if v > least * strong and v > 2 * usual:
+                out.append((i, round(min(1.0, float(v) / (1.3 * strong + 1e-9)), 2)))
+        return out
 
     # --- the first beat of a bar ---
     def find_one(self) -> None:
@@ -270,6 +424,8 @@ class Analyzer:
         if by:
             now = (t, self.beat_at(t) + by, self.anchor_at(t)[2])
             self.anchors = [a for a in self.anchors if a[0] < t] + [now] + [(a, b + by, v) for a, b, v in self.anchors if a > t]
+        if by and self.guide:
+            self.guide = (self.guide[0], self.guide[1] + by)
         self.changes, self.one_at, self.one_by = [], t, by
         return by
 
@@ -429,6 +585,6 @@ class Analyzer:
         return {
             "beat": beat, "bpm": round(bpm, 2), "level": round(level, 3), "section": p["section"], "nth": p["nth"], "beatsIn": max(0.0, (t - p["start"]) * bpm / 60),
             "next": p["next"], "nextIn": max(0.0, p["end"] - t) * bpm / 60 if p["end"] is not None else None, "size": p["size"], "turn": p.get("turn", 0), "accent": self.accent(t), "jump": self.jump(p["start"]) if 0 <= t - p["start"] < 6 else None,
-            "locked": self.locked, "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "own analysis", "one": self.one if self.counted(t) else "",
+            "locked": self.locked, "hits": self.drums(t), "beatSource": "Music Assistant" if self.external and self.external[-1][0] > t - 4 else "memory" if self.guide else "own analysis", "one": self.one if self.counted(t) else "",
             "ahead": round(max(0.0, self.end_time - t), 2),
         }

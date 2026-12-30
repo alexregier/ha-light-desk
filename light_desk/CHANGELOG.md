@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- Follows the drums that are really played: looks with "Beat pulse" now light up with kick and snare instead of on every beat. If both kinds of lamps pulse, kicks belong to the spots and snares to the washes. The name of the look then says "Kick and snare". Without drums it pulses with the beat as before.
+- The beat is right more often: fast songs were sometimes followed half a beat off. Snares now tell the beat from the middle between two.
+- Remembers the beats of a song. After one play they are right from the first second, also in a quiet intro. Songs learned before need one more play for this.
+
 ## 0.7.0
 
 - Peaks open: the light bursts from the middle outwards ("bloom"), runs through the row, or hits all at once, depending on the song. Only where the music really jumps, which is measured. The biggest peak always blooms, and the heads gather in the dark right before it. A band that comes in loudly after a quiet part gets this too.

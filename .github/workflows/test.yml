@@ -25,6 +25,7 @@ jobs:
       - run: python tests/edge.py
       - run: python tests/songs.py
       - run: python tests/accents.py
+      - run: python tests/drums.py
       - run: python tests/learn.py
       - run: python tests/power.py
   image:
