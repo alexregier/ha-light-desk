@@ -17,6 +17,10 @@ KEEP = 120 * RATE
 DRUMS = np.concatenate([[30, 50, 70, 90, 120, 160], np.geomspace(200, 14000, 20)])  # edges of the bands in which drums are looked for, in Hz
 LOW, BODY, NOISE = slice(0, 5), slice(5, 9), slice(12, 25)  # kick; skin and wires of a snare. A guitar rises in some of the high bands, a snare in all
 SNARE = 12  # how much more than an average moment a snare says about where the beats are
+EIGHTHS = 0.5  # how much the eighths count for the tempo. They tell it from two thirds or four fifths of it
+GONE = 0.5  # below this share of the best one, the tempo does not fit at all
+CLEAR = 0.9  # the tempo stays unless it fits less than this share of the best one
+MEMORY = 0.97  # per check, so half of the weight is on the last 9 seconds
 STEP = (1.6, 1.4)  # how many times louder the bands of a kick and a snare have to get at once
 HIT_DELAY = 0.01  # seconds from a hit to the frame in which it shows
 
@@ -53,7 +57,10 @@ class Analyzer:
         self.late, self.against, self.misled = 0.0, 0, False  # how much later they come, checks in a row that contradict, given up in this song
         self.locked = False
         self.votes, self.candidate = 0, 0.0
-        self.astray = 0  # checks in a row that found the beats half a beat away
+        self.tempos: np.ndarray | float = 0.0  # how well each tempo fitted so far in this song, older checks count less
+        self.lost = 0  # checks in a row in which the tempo did not fit at all
+        self.sure = 0  # checks that found the beats where they were expected, up to 40. The more, the longer something else has to last to count
+        self.astray, self.odd = 0, 0.0  # checks in a row that found them elsewhere, and where
         self.parts: list[tuple[float, str, int]] = []  # start time, name, how many before in this song
         self.song_t = 0.0  # when the song starts that is being analysed
         self.next_song: float | None = None  # announced, but its audio is not here yet
@@ -143,6 +150,7 @@ class Analyzer:
         self.anchors = [a for a in self.anchors if a[0] < from_time] or self.anchors[:1]
         self.cut_beats(from_time)
         self.song_t, self.since, self.next_song, self.locked = min(self.song_t, from_time), from_time, None, False
+        self.astray, self.sure, self.tempos, self.lost = 0, 0, 0.0, 0
         self.last_track, self.last_part, self.last_character = min(self.last_track, i), min(self.last_part, i), min(self.last_character, i)
         self.want = ("", 0.0, 0)
 
@@ -157,7 +165,7 @@ class Analyzer:
             self.start_song(at)
 
     def start_song(self, at: float) -> None:
-        self.strong, self.astray = [0.0, 0.0], 0
+        self.strong, self.astray, self.sure, self.tempos, self.lost = [0.0, 0.0], 0, 0, 0.0, 0
         self.next_song, self.song_t, self.since, self.locked, self.votes = None, at, at, False, 0
         self.parts = [p for p in self.parts if p[0] < at - 0.5] + [(at, "calm", 0)]
         self.want, self.verse = ("", 0.0, 0), -60.0
@@ -221,7 +229,7 @@ class Analyzer:
         t, b = np.array(grid, float).T
         b = b + 4 * round((self.beat_at(now) - float(np.interp(now, t + zero, b))) / 4)  # no big jump in the count
         self.guide, self.late, self.against, self.locked = (t + zero, b), 0.0, 0, True
-        self.changes, self.one, self.one_at, self.one_by, self.astray, self.votes = [], counted, now, 0, 0, 0
+        self.changes, self.one, self.one_at, self.one_by, self.astray, self.sure, self.votes = [], counted, now, 0, 0, 0, 0
         self.follow(now)
 
     def follow(self, since: float | None = None) -> bool:
@@ -240,11 +248,14 @@ class Analyzer:
             likely = np.where(near, score * (1 - 0.3 * (shifts / 0.2) ** 2), 0)
             i = int(likely.argmax())
             if score[i] > 1.4 * o.mean():
-                self.late += (1.0 if since is not None else 0.25) * (float(shifts[i]) - self.late)
+                by = float(shifts[i]) - self.late
+                self.astray = self.astray + 1 if abs(by) > 0.04 else 0  # a fill or a break for a moment moves nothing
+                if since is not None or not 0 < self.astray < 6:
+                    self.late += (1.0 if since is not None else 0.25) * by
             # Another place fits far better, or there are drums and no place fits at all: another recording, or it was learned wrong.
             nowhere = score.max() < 2.2 * o.mean() and sum(1 for h in self.hits if h[0] > end - 8) >= 8
             self.against = self.against + 1 if nowhere or score.max() > 1.5 * score[i] else max(0, self.against - 1)
-            if self.against > 20:
+            if self.against > 20 and self.on_snares() < 0.3:
                 self.guide, self.locked, self.misled = None, False, True
                 return False
         begin, step = (since, 4.0) if since is not None else (max(end - 0.4, self.anchors[-1][0] + 0.01), 60.0)
@@ -254,6 +265,11 @@ class Analyzer:
             self.anchor(begin, float(x) if y > x else self.beat_at(begin), float(bpm))
             begin, since = begin + step, None
         return True
+
+    def on_snares(self) -> float:
+        """How well the beats fit the snares of the last half minute: 1 all on a beat, -1 all between two, 0 not known."""
+        recent = [(self.beat_at(t), v) for t, kind, v in self.hits if kind == 1 and t > max(self.since, self.end_time - 30)]
+        return sum(v * math.cos(2 * math.pi * b) for b, v in recent) / sum(v for _, v in recent) if len(recent) >= 8 else 0.0
 
     def track(self) -> None:
         if self.external and self.external[-1][0] > self.end_time - 6:
@@ -271,16 +287,24 @@ class Analyzer:
         cand = np.arange(70, 185, 0.5)
         lag = 60 * RATE / cand
         look = lambda k: np.interp(lag * k, np.arange(n), ac)  # noqa: E731
-        score = (look(1) + 0.6 * look(2) + 0.4 * look(4)) * np.exp(-0.5 * (np.log2(cand / 125) / 0.8) ** 2)
-        b = float(cand[int(score.argmax())])
+        score = (look(1) + 0.6 * look(2) + 0.4 * look(4) + EIGHTHS * look(0.5)) * np.exp(-0.5 * (np.log2(cand / 125) / 0.8) ** 2)
         if float(score.max()) * n / power < 0.12:
             return
+        # A few bars can suit two thirds or four fifths of the tempo just as well. Over a longer time only the right one does.
+        # But if the current one does not fit at all any more, the song really changed: what was before no longer counts.
+        self.lost = self.lost + 1 if self.locked and float(np.interp(self.bpm, cand, score)) < GONE * float(score.max()) else 0
+        if self.lost >= 4:
+            self.tempos, self.sure, self.lost, self.votes, self.candidate = 0.0, 0, 0, 4, float(cand[int(score.argmax())])
+        self.tempos = MEMORY * self.tempos + score * n / power
+        b = float(cand[int(self.tempos.argmax())])
+        if self.locked and float(np.interp(self.bpm, cand, self.tempos)) > CLEAR * float(self.tempos.max()):
+            b = self.bpm  # another one has to be clearly better
         if self.locked and abs(b / self.bpm - 1) > 0.04:
             if self.candidate and abs(b / self.candidate - 1) < 0.03:
                 self.votes += 1
             else:
                 self.candidate, self.votes = b, 1
-            if self.votes < 5:
+            if self.votes < 5 + self.sure // 4:
                 b = self.bpm
             else:
                 self.locked = False
@@ -305,15 +329,22 @@ class Analyzer:
         if not self.locked:  # valid from the start of this song or stretch of audio, not only from here
             start = max(self.since, self.anchors[-1][0] + 0.01)
             self.anchor(start, round(now_beat) - (at - start) * best[1] / 60, best[1])
-            self.locked, self.votes = True, 0
+            self.locked, self.votes, self.sure, self.astray = True, 0, 0, 0
             return
         err = now_beat - round(now_beat)
-        self.astray = self.astray + 1 if abs(err) > 0.3 else 0
-        if self.astray >= 5:  # clearly between the beats for some seconds: the start was wrong
-            self.anchor(at, float(round(now_beat)), best[1])
-            self.changes, self.one, self.astray = [], "", 0
-            return
-        self.anchor(at, now_beat - err * (0.15 if abs(err) > 0.3 else 0.4), self.bpm + 0.25 * (best[1] - self.bpm))
+        if abs(err) <= 0.12:
+            self.sure, self.astray = min(40, self.sure + 1), 0
+        else:  # a fill, a break, or really somewhere else? Only if it lasts, at the same place
+            same = self.astray and abs((err - self.odd + 0.5) % 1 - 0.5) < 0.12
+            self.astray, self.odd = self.astray + 1 if same else 1, err
+            if self.astray < 4 + self.sure // 4:
+                return
+            if abs(err) > 0.3:  # between the beats. The snares of the last half minute know better than a moment
+                if self.on_snares() < 0.2:
+                    self.anchor(at, float(round(now_beat)), best[1])
+                    self.changes, self.one, self.astray, self.sure = [], "", 0, 0
+                return
+        self.anchor(at, now_beat - err * 0.4, self.bpm + 0.25 * (best[1] - self.bpm))
 
     # --- drums ---
     def find_hits(self) -> None:

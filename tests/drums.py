@@ -35,6 +35,10 @@ y,K,S=music(40,150,(.5,1.5,2.5,3.5),(1,3));a,o,_=run(y);ok('snares tell the beat
 # house: a kick on every beat and a loud hi-hat between all of them, which can pass for a snare
 r=np.random.default_rng(3);t=np.arange(30*R)/R;B=60/126;q=t%B;off=(t+B/2)%B;n=r.normal(size=len(t));y=(.6*np.sin(2*np.pi*(48*q+3*(1-np.exp(-q*35))))*np.exp(-q*12)+.12*np.diff(n,prepend=0,n=2,append=0)*np.exp(-off*25)+.25*np.sin(2*np.pi*55*t)*np.minimum(1,off*30)*np.exp(-off*5)+.05*np.sign(np.sin(2*np.pi*440*t))).astype(np.float32)
 a,o,_=run(y);ok('a kick on every beat wins against the hi-hat',on(o,B,8,26)>.95,on(o,B,8,26))
+# a fill for a bar, half a beat off, moves nothing. Another tempo does, soon
+y,K,S=music(40,120);z,_,_=music(40,120,(.5,1.5,2.5,3.5),(),shift=0);y[20*R:22*R]=z[20*R:22*R];a,o,_=run(y);d=[s['beat']-t*2 for t,s in o if 10<t<36];ok('a fill does not move the beat',max(d)-min(d)<.15,max(d)-min(d))
+for x,v in ((120,140),(150,100),(128,96)):
+    n=int(60/x*48*R);y=np.concatenate([music(60/x*48+1,x)[0][:n],music(22,v)[0]]);_,o,_=run(y);ok(f'follows from {x} to {v}',on(o,60/v,n/R+9.5,n/R+18,n/R)>.95,on(o,60/v,n/R+9.5,n/R+18,n/R))
 # a grid from what was followed
 B=60/128.3;x=[(t,t/B+.3+7*(t>50)+.5*(t<15),128+.4*np.sin(t)) for t in np.arange(0,180,.5)];g=fit(x,185.);ok('one grid from many looks',g and abs((g[1][1]-g[0][1])/g[1][0]*60-128.3)<.02 and abs((g[0][1]-.3+.5)%1-.5)<.02,g)
 x=[(t,t/B+.3+.5*(t<110),128.3) for t in np.arange(0,180,.5)];g=fit(x,185.,[((k-.3)*B,1.) for k in range(5,300,2)]);ok('snares decide which half is right',g and abs((g[0][1]-.3+.5)%1-.5)<.02,g)
@@ -46,7 +50,7 @@ y,K,S=music(40,125,quiet=(0,14));y[:int(14*R)]*=.05;B=60/125;g=[[0.,8.],[40.,8+4
 for w in (0.,.06,-.06):a,o,_=run(y,g,w);ok(f'beats of a known song, position off by {w} s',on(o,B,16,36)>.95 and on(o,B,0,10)>.95 and a.guide,(on(o,B,0,10),on(o,B,16,36)))
 ok('and it knows the first of a bar',o[5][1]['one']=='heard' and o[5][1]['beatSource']=='memory');a,o,_=run(y,[[0.,0.],[40.,40*131/60]]);ok('beats of another recording are given up',a.misled and not a.guide and on(o,B,33,36.5)>.9,on(o,B,33,36.5))
 a,o,_=run(y,g);by=a.tell_one(137.5+B,137.);ok('the count can be corrected',abs(a.to_one(137.5+B))<B/2 and a.guide)
-s=Song('T','A',185.);s.grid=[[0.,.3],[185.,400.]];ok('kept in the file',Song.load(json.loads(json.dumps(s.dump()))).grid==s.grid);d=s.dump();del d['grid'];ok('older files have none',Song.load(d).grid==[])
+s=Song('T','A',185.);s.grid=[[0.,.3],[185.,400.]];ok('kept in the file',Song.load(json.loads(json.dumps(s.dump()))).grid==s.grid);d=s.dump();d['grid']=d.pop('beats');ok('older files have none',Song.load(d).grid==[])
 D=pathlib.Path(tempfile.mkdtemp());L=Listener(Library(D,lambda p,d:p.write_bytes(d)));L.start('T','A',120.);L.progress(0,0,1)
 for t in np.arange(0,119,.1):L.beat(t,t*2+.25,120.,[]);L.tick(t,'calm',lambda a,b:np.full(43,-20.))
 L.finish();g=L.library.get('T','A',120.).grid;ok('learned after one play',g and abs(g[0][1]-.25)<.02 and abs(g[1][1]-240.25)<.05,g);L.start('T','A',120.);L.progress(500,0,1);L.fresh=99;L.finish();ok('a short second play keeps it',L.library.get('T','A',120.).grid==g)

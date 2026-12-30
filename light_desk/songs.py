@@ -174,7 +174,7 @@ class Song:
     # --- file ---
     def dump(self) -> dict:
         x = np.where(np.isnan(self.cells), 0, np.clip(np.nan_to_num(self.cells) + 100, 1, 120) * 2).round().astype(np.uint8)
-        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "unsure": self.unsure, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "grid": self.grid, "mood": self.mood,
+        return {"v": 1, "title": self.title, "artist": self.artist, "duration": self.duration, "plays": self.plays, "cut": self.cut, "mine": self.mine, "wrong": self.wrong, "upto": self.upto, "parts": self.parts, "judged": self.judged, "unsure": self.unsure, "repeats": self.repeats, "lines": self.lines, "ones": self.ones, "oneByHand": self.one_by_hand, "beats": self.grid, "mood": self.mood,
                 "tones": base64.b64encode(np.round(self.tones * 255).astype(np.uint8).tobytes()).decode() if self.tones.any() else "",
                 "cells": base64.b64encode(x.tobytes()).decode(), "count": base64.b64encode(self.count.tobytes()).decode()}  # fmt: skip
 
@@ -201,7 +201,7 @@ class Song:
         if isinstance(d.get("mood"), dict):
             s.mood = {str(k): float(v) for k, v in d["mood"].items()}
         s.ones, s.one_by_hand = [float(x) for x in d.get("ones") or []], bool(d.get("oneByHand"))
-        s.grid = clean(d.get("grid") or [])
+        s.grid = clean(d.get("beats") or [])  # "grid" in files of 0.8 and 0.9 can have the wrong tempo
         return s
 
 
